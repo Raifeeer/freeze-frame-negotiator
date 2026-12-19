@@ -2,7 +2,7 @@
 
 **Twilio Voice AI Hackathon — Track 1: The Voice AI Agent**
 
-A real-time phone negotiation simulator powered by **Twilio ConversationRelay**, **ElevenLabs dual-voice switching**, and **streaming DeepSeek LLM**. Call in to spar against a tough landlord, a budget-tight VP, or an aggressive retention rep—and at **any moment mid-call, press `0` to freeze the room** and summon a live **Tactical Coach** in a second voice who whispers your exact counter-move. Press `0` again to unfreeze and deliver the line live.
+A real-time phone negotiation simulator powered by **Twilio ConversationRelay**, **ElevenLabs dual-voice switching**, and a **streaming LLM** (**Claude Haiku** via the native Anthropic API for lowest latency, with **DeepSeek** as automatic fallback). Call in to spar against a tough landlord, a budget-tight VP, or an aggressive retention rep—and at **any moment mid-call, press `0` to freeze the room** and summon a live **Tactical Coach** in a second voice who whispers your exact counter-move. Press `0` again to unfreeze and deliver the line live.
 
 ---
 
@@ -33,7 +33,7 @@ High-stakes negotiations—rent renewals, salary raises, and hostile subscriptio
 │                 Freeze-Frame Negotiator Server (Node.js + TS)                │
 │                                                                              │
 │  ┌─────────────────────┐   ┌──────────────────────┐   ┌───────────────────┐ │
-│  │ CallSessionController│◄─►│ DeepSeek Streaming   │   │ Leverage & Savings│ │
+│  │ CallSessionController│◄─►│ Claude Haiku / DeepSeek│   │ Leverage & Savings│ │
 │  │ State Machine:       │   │ Client + AbortSignal │   │ Intelligence      │ │
 │  │ onboarding ->        │   │ (or Mock Fallback)   │   │ (0-100 + $/yr)    │ │
 │  │ negotiating <->      │   └──────────────────────┘   └───────────────────┘ │
@@ -93,10 +93,13 @@ npm test        # Full Vitest unit + WebSocket integration suite
 | --- | --- | --- |
 | `PORT` | `3000` | HTTP & WebSocket listening port |
 | `PUBLIC_HOST` | *(request host)* | Public hostname used in `wss://<host>/ws` TwiML |
-| `DEEPSEEK_API_KEY` | *(empty)* | DeepSeek API key for live streaming LLM replies |
+| `ANTHROPIC_API_KEY` | *(empty)* | Anthropic API key; enables native streaming **Claude Haiku** (primary, lowest-latency provider) |
+| `ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | Anthropic API base URL |
+| `ANTHROPIC_MODEL` | `claude-haiku-4-5-20251001` | Anthropic model identifier |
+| `DEEPSEEK_API_KEY` | *(empty)* | DeepSeek API key for live streaming LLM replies (alternative; automatic fallback if Anthropic errors) |
 | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | OpenAI-compatible chat completions base URL |
 | `DEEPSEEK_MODEL` | `deepseek-chat` | Model identifier |
-| `LLM_MODE` | `auto` | `auto` (live if key set, else mock), `live`, or `mock` |
+| `LLM_MODE` | `auto` | `auto` (live if any key set, else mock), `live`, or `mock`. Provider order: Anthropic > DeepSeek > mock |
 | `OPPONENT_VOICE` | `UgBBYS2sOqTuMpoF3BR0` | ElevenLabs voice ID for Opponent (`en-US`) |
 | `COACH_VOICE` | `onwK4e9ZLuTAKqWW03F9` | ElevenLabs voice ID for Tactical Coach (`en-GB`) |
 | `TWILIO_VALIDATE_SIGNATURE` | `false` | Set `true` to enforce `X-Twilio-Signature` HMAC-SHA1 verification on `POST /twiml` |
@@ -120,8 +123,8 @@ npm test        # Full Vitest unit + WebSocket integration suite
 
 A production `Dockerfile` is included so you can deploy anywhere with persistent WebSockets:
 
-- **Fly.io:** `fly launch --dockerfile Dockerfile` + `fly secrets set DEEPSEEK_API_KEY=... DATABASE_URL=...`
-- **Render:** Create a **Web Service** using the included `Dockerfile`, set `PUBLIC_HOST` to your `.onrender.com` domain.
+- **Fly.io:** `fly launch --dockerfile Dockerfile` + `fly secrets set ANTHROPIC_API_KEY=... DATABASE_URL=...` (or `DEEPSEEK_API_KEY`)
+- **Render:** Create a **Web Service** using the included `Dockerfile`, set `PUBLIC_HOST` to your `.onrender.com` domain, plus `ANTHROPIC_API_KEY` (primary) or `DEEPSEEK_API_KEY`, and `DATABASE_URL`.
 - **Railway / Google Cloud Run:** Point directly at the repo with the `Dockerfile` (Cloud Run supports WebSockets up to 60 min per request).
 
 ---

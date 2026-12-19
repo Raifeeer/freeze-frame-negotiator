@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express, { Request, Response } from "express";
 import { WebSocket, WebSocketServer } from "ws";
-import { AppConfig, loadConfig } from "./config.js";
+import { AppConfig, loadConfig, resolveEffectiveLlmProvider } from "./config.js";
 import { DashboardHub } from "./dashboardHub.js";
 import { createSessionRepository, SessionRepository } from "./db.js";
 import { CallSessionController } from "./engine.js";
@@ -64,6 +64,7 @@ export async function createAppServer(options: CreateServerOptions = {}): Promis
       activeCalls: activeControllers.size,
       mode: llm.mode,
       dbBackend: repo.backend,
+      llmProvider: resolveEffectiveLlmProvider(config),
     });
   });
 

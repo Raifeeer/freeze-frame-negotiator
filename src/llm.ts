@@ -1,4 +1,4 @@
-import { AppConfig, resolveEffectiveLlmMode } from "./config.js";
+import { AppConfig, LlmProvider, resolveEffectiveLlmProvider } from "./config.js";
 import { SCENARIOS } from "./scenarios.js";
 import { NegotiationMetrics, ScenarioId, TurnRecord } from "./types.js";
 
@@ -281,14 +281,236 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+export interface AnthropicMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+/**
+ * Anthropic Messages API requires "system" outside of messages, and messages that
+ * strictly alternate user/assistant starting with user. Merges consecutive same-role
+ * turns and guarantees the first message is from the user.
+ */
+export function toAnthropicConversation(messages: ChatMessage[]): {
+  system: string;
+  messages: AnthropicMessage[];
+} {
+  const systemParts: string[] = [];
+  const out: AnthropicMessage[] = [];
+
+  for (const m of messages) {
+    const content = (m.content || "").trim();
+    if (!content) continue;
+    if (m.role === "system") {
+      systemParts.push(content);
+      continue;
+    }
+    const role: "user" | "assistant" = m.role === "assistant" ? "assistant" : "user";
+    const last = out[out.length - 1];
+    if (last && last.role === role) {
+      last.content = last.content + "\n" + content;
+    } else {
+      out.push({ role, content });
+    }
+  }
+
+  if (out.length === 0) {
+    out.push({ role: "user", content: "(The caller is on the line and waiting for your reply.)" });
+  } else if (out[0].role !== "user") {
+    out.unshift({ role: "user", content: "(The call begins. The caller is listening.)" });
+  }
+
+  return { system: systemParts.join("\n\n"), messages: out };
+}
+
+/**
+ * Incremental parser for Anthropic SSE streams. Tolerates events split across
+ * arbitrary chunk boundaries. Returns text deltas found in the completed lines.
+ */
+export class AnthropicSseParser {
+  private buffer = "";
+  public stopped = false;
+
+  push(chunk: string): string[] {
+    this.buffer += chunk;
+    const lines = this.buffer.split("\n");
+    this.buffer = lines.pop() ?? "";
+    return this.parseLines(lines);
+  }
+
+  flush(): string[] {
+    const rest = this.buffer;
+    this.buffer = "";
+    return rest ? this.parseLines([rest]) : [];
+  }
+
+  private parseLines(lines: string[]): string[] {
+    const deltas: string[] = [];
+    for (const rawLine of lines) {
+      const line = rawLine.replace(/\r$/, "").trim();
+      if (!line.startsWith("data:")) continue;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === "[DONE]") continue;
+      let parsed: any;
+      try {
+        parsed = JSON.parse(payload);
+      } catch {
+        continue;
+      }
+      if (parsed?.type === "content_block_delta" && parsed?.delta?.type === "text_delta") {
+        const text = parsed.delta.text;
+        if (typeof text === "string" && text.length > 0) deltas.push(text);
+      } else if (parsed?.type === "message_stop") {
+        this.stopped = true;
+      } else if (parsed?.type === "error") {
+        throw new Error("Anthropic API stream error: " + (parsed?.error?.type || "unknown"));
+      }
+    }
+    return deltas;
+  }
+}
+
+export class AnthropicStreamingClient implements LlmClient {
+  public readonly mode = "live" as const;
+
+  constructor(
+    private readonly apiKey: string,
+    private readonly baseUrl: string,
+    private readonly model: string
+  ) {}
+
+  async streamReply(
+    request: LlmStreamRequest,
+    onToken: (token: string) => void,
+    signal: AbortSignal
+  ): Promise<string> {
+    const { system, messages } = toAnthropicConversation(buildMessages(request));
+
+    const response = await fetch(this.baseUrl + "/v1/messages", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": this.apiKey,
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify({
+        model: this.model,
+        max_tokens: 220,
+        temperature: 0.7,
+        system,
+        messages,
+        stream: true,
+      }),
+      signal,
+    });
+
+    if (!response.ok || !response.body) {
+      throw new Error("Anthropic API error: HTTP " + response.status);
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    const parser = new AnthropicSseParser();
+    let fullText = "";
+
+    const emit = (deltas: string[]) => {
+      for (const delta of deltas) {
+        fullText += delta;
+        onToken(delta);
+      }
+    };
+
+    try {
+      while (!parser.stopped) {
+        if (signal.aborted) {
+          throw new DOMException("Stream aborted", "AbortError");
+        }
+        const { value, done } = await reader.read();
+        if (done) break;
+        emit(parser.push(decoder.decode(value, { stream: true })));
+      }
+      emit(parser.push(decoder.decode()));
+      emit(parser.flush());
+    } finally {
+      try {
+        await reader.cancel();
+      } catch {
+        // ignore
+      }
+      reader.releaseLock();
+    }
+
+    return fullText.trim();
+  }
+}
+
+function isAbortError(err: unknown, signal: AbortSignal): boolean {
+  return signal.aborted || (err as { name?: string })?.name === "AbortError";
+}
+
+/**
+ * Tries each live provider in order (Anthropic -> DeepSeek -> mock). If a provider
+ * fails before emitting any token, the next one answers. If it fails mid-stream,
+ * the partial reply is kept (no duplicated speech). Aborts (interrupt / DTMF 0)
+ * always propagate untouched.
+ */
+export class FallbackLlmClient implements LlmClient {
+  public readonly mode: "live" | "mock";
+
+  constructor(private readonly chain: LlmClient[]) {
+    this.mode = chain[0]?.mode ?? "mock";
+  }
+
+  async streamReply(
+    request: LlmStreamRequest,
+    onToken: (token: string) => void,
+    signal: AbortSignal
+  ): Promise<string> {
+    let lastError: unknown;
+    for (let i = 0; i < this.chain.length; i++) {
+      const client = this.chain[i];
+      let emitted = "";
+      try {
+        return await client.streamReply(
+          request,
+          (token) => {
+            emitted += token;
+            onToken(token);
+          },
+          signal
+        );
+      } catch (err) {
+        if (isAbortError(err, signal)) throw err;
+        lastError = err;
+        console.warn(
+          "[llm] provider " + (i + 1) + "/" + this.chain.length + " failed: " +
+            ((err as Error)?.message || String(err))
+        );
+        if (emitted.trim().length > 0) {
+          return emitted.trim();
+        }
+      }
+    }
+    throw lastError ?? new Error("No LLM provider available");
+  }
+}
+
 export function createLlmClient(config: AppConfig, options?: { mockDelayMs?: number }): LlmClient {
-  const effectiveMode = resolveEffectiveLlmMode(config);
-  if (effectiveMode === "live" && config.deepseekApiKey) {
-    return new DeepSeekStreamingClient(
-      config.deepseekApiKey,
-      config.deepseekBaseUrl,
-      config.deepseekModel
+  const provider: LlmProvider = resolveEffectiveLlmProvider(config);
+  const mock = new MockNegotiationClient(options?.mockDelayMs ?? 4);
+  if (provider === "mock") return mock;
+
+  const chain: LlmClient[] = [];
+  if (provider === "anthropic" && config.anthropicApiKey) {
+    chain.push(
+      new AnthropicStreamingClient(config.anthropicApiKey, config.anthropicBaseUrl, config.anthropicModel)
     );
   }
-  return new MockNegotiationClient(options?.mockDelayMs ?? 4);
+  if (config.deepseekApiKey) {
+    chain.push(
+      new DeepSeekStreamingClient(config.deepseekApiKey, config.deepseekBaseUrl, config.deepseekModel)
+    );
+  }
+  chain.push(mock);
+  return chain.length === 1 ? chain[0] : new FallbackLlmClient(chain);
 }
