@@ -1,145 +1,188 @@
-# Freeze-Frame Negotiator
+<p align="center">
+  <img src="public/logo.svg" alt="Freeze-Frame Negotiator logo" width="288" height="64">
+</p>
 
-**Twilio Voice AI Hackathon — Track 1: The Voice AI Agent**
+<h1 align="center">Freeze-Frame Negotiator</h1>
 
-A real-time phone negotiation simulator powered by **Twilio ConversationRelay**, **ElevenLabs dual-voice switching**, and a **streaming LLM** (**Claude Haiku** via the native Anthropic API for lowest latency, with **DeepSeek** as automatic fallback). Call in to spar against a tough landlord, a budget-tight VP, or an aggressive retention rep—and at **any moment mid-call, press `0` to freeze the room** and summon a live **Tactical Coach** in a second voice who whispers your exact counter-move. Press `0` again to unfreeze and deliver the line live.
+<p align="center"><b>Press <code>0</code> mid-call to freeze a tough negotiator and hear a live Tactical Coach whisper your next move.</b></p>
+
+<p align="center">
+  <b>Twilio Voice AI Hackathon — Track 1: <i>The Voice AI Agent</i></b><br>
+  🎛️ <a href="https://freeze-frame-negotiator.onrender.com"><b>Live Control Room</b></a> &nbsp;·&nbsp;
+  📞 <b>Call <a href="tel:+12692413421">+1 (269) 241-3421</a></b> &nbsp;·&nbsp;
+  📝 <a href="docs/DEVPOST_SUBMISSION.md">Devpost submission package</a> &nbsp;·&nbsp;
+  ⚖️ MIT License
+</p>
 
 ---
 
-## The Problem
+## What it is
 
-High-stakes negotiations—rent renewals, salary raises, and hostile subscription cancellations—happen over the phone under time pressure. People freeze up, apologize, or cave on the first objection, leaving thousands of dollars a year on the table. Reading blog posts doesn't build phone reflexes; you need live, interruptible voice reps with real-time coaching.
+**Freeze-Frame Negotiator** is a real-time phone negotiation sparring partner built on **Twilio ConversationRelay**. Call in and negotiate live against an assertive AI opponent — a property manager pushing a rent hike, a VP holding the line on salary, or a retention rep fighting a cancellation.
 
-## Signature Mechanic: Live Freeze-Frame (`DTMF 0`)
+At **any moment mid-call, press `0`**: the opponent freezes, and a **Tactical Coach** in a second voice (British English, `en-GB`) tells you the exact counter-move based on the opponent's last objection and your live leverage. Press `0` again to unfreeze and deliver the line yourself. Press `#` for a **spoken debrief** with your scorecard.
 
-1. **Live Negotiation (`🔴 LIVE`):** You argue live with an assertive Opponent (ElevenLabs `en-US` voice). Interrupt them mid-sentence and the server immediately aborts the in-flight LLM stream (`AbortController`) and adapts the Opponent's next line to your interruption.
-2. **Freeze-Frame (`Press 0` → `❄️ FROZEN`):** Time stops for the Opponent. ConversationRelay switches mid-call to the **Tactical Coach** voice (`en-GB`) via `{ type: "language", ttsLanguage: "en-GB" }`. The Coach analyzes the Opponent's exact last objection and your live leverage score, delivering a 1–2 sentence word-for-word counter-move. You can even ask the Coach follow-up questions while frozen—the Opponent never hears a word.
-3. **Unfreeze (`Press 0` again):** Voice switches back to `en-US` and the Opponent picks up right where the room paused.
-4. **Spoken Debrief (`Press #`):** Instant spoken scorecard summarizing concessions won, estimated annual USD savings, leverage score (0–100), and top tactical takeaway—persisted to Neon Postgres (or in-memory fallback).
+- **Opponent voice:** ElevenLabs `en-US`
+- **Coach voice:** ElevenLabs `en-GB`, switched mid-call via ConversationRelay `{ "type": "language", "ttsLanguage": "en-GB" }`
+- **Brain:** **Claude Haiku 5.5** (`claude-haiku-5-5`) streaming, with automatic fallback to **DeepSeek** (`deepseek-chat`) and then a deterministic mock
+- **Memory:** **Neon Postgres**, with in-memory fallback
+
+---
+
+## Try It in 60 Seconds
+
+1. Open the **Live Control Room** at **<https://freeze-frame-negotiator.onrender.com>** in your browser.
+2. **Call `+1 (269) 241-3421`** from any phone.
+3. When the voice greets you, choose a scenario on your keypad:
+   - **`1`** — Rent Reduction (Marcus Vance, Senior Leasing Manager)
+   - **`2`** — Salary Raise (Claire Sterling, VP of Engineering)
+   - **`3`** — Hostile Cancellation (Derek Cole, ApexStream Retention)
+4. **Negotiate out loud.** Talk over the opponent mid-sentence to **interrupt (barge-in)** — the in-flight LLM stream is aborted and the opponent reacts to being cut off.
+5. **Press `0`** to **freeze** the scene and summon the **Freeze-Frame Coach**. Listen to the counter-move (you can ask the Coach follow-up questions while frozen).
+6. **Press `0` again** to **unfreeze** and deliver your counteroffer to the opponent.
+7. **Press `#`** for the **Spoken Debrief**: concessions won, estimated annual savings, leverage score (0–100) and top takeaway.
+8. Watch the transcript, leverage meter, savings counter and scorecard update live in the Control Room the whole time.
+
+> No phone handy? The Control Room includes a built-in **ConversationRelay Simulator** that speaks the same WebSocket protocol as Twilio (`setup`, `prompt`, `dtmf`, `interrupt`).
+
+---
+
+## Screenshots
+
+| Live call — negotiation active | Frozen — Tactical Coach |
+| --- | --- |
+| ![Control Room during a live rent negotiation: LIVE banner, leverage meter, dual-speaker transcript and ConversationRelay simulator](docs/screenshots/live-call.png) | ![Control Room after pressing 0: FROZEN — TACTICAL COACH banner, Coach reply in the transcript, concession ledger showing $1,500/yr](docs/screenshots/frozen-coach.png) |
+| **Live Call — Negotiation Active.** The opponent (orange) pushes the renewal; the caller (white) counters. Leverage, savings, freezes and interrupts update in real time. | **Frozen — Tactical Coach.** After `0`, the banner turns ice-blue, the Coach (blue) whispers a word-for-word counter-move, and the concession ledger tracks what you win. |
+
+<p align="center">
+  <img src="docs/screenshots/brand-assets.png" alt="Freeze-Frame Negotiator brand assets: logo and favicon sizes on dark and light surfaces" width="900"><br>
+  <sub><b>Brand assets.</b> <code>logo.svg</code> and <code>favicon.svg</code> on dark and light surfaces.</sub>
+</p>
+
+---
+
+## How it works: the Freeze-Frame loop
+
+1. **🔴 LIVE — Negotiate.** Argue with the opponent. Barge-in sends a ConversationRelay `interrupt`; the server aborts the active LLM stream immediately (`AbortController`) and keeps only the part the caller actually heard.
+2. **❄️ FROZEN — Press `0`.** Any speech in progress is cut. The TTS voice switches to the `en-GB` Coach, who analyzes the opponent's last objection and your leverage and gives a 1–2 sentence counter-move.
+3. **▶️ UNFREEZE — Press `0` again.** The voice switches back to `en-US` and the opponent picks up where the scene paused. A duplicate `0` within 2.5 s of unfreezing is swallowed so one keypress never toggles twice.
+4. **🏁 DEBRIEF — Press `#`.** A spoken scorecard is read aloud, and the session is saved to Neon Postgres (or memory).
+
+### Scenarios
+
+| Key | Scenario | Opponent | Stakes |
+| --- | --- | --- | --- |
+| `1` | **Rent Reduction Showdown** | Marcus Vance, Senior Leasing Manager | $2,200 → $2,450/mo renewal hike ($3,000–$3,600/yr) |
+| `2` | **Salary Raise Negotiation** | Claire Sterling, VP of Engineering | $115k → $130k base ($15,000/yr) |
+| `3` | **Hostile Retention Cancellation** | Derek Cole, ApexStream Retention | $149/mo bundle + $180 early termination fee ($1,968/yr) |
 
 ---
 
 ## Architecture
 
 ```text
-                        ┌──────────────────────────────────────────────┐
-   Phone Caller         │     Twilio Programmable Voice                │
-  (Voice + DTMF 0/#) ──►│  POST /twiml -> <ConversationRelay>          │
-                        │  Deepgram Nova-3 STT + ElevenLabs Dual TTS   │
-                        └──────────────────────┬───────────────────────┘
-                                               │ WSS /ws
-                                               ▼
-┌──────────────────────────────────────────────────────────────────────────────┐
-│                 Freeze-Frame Negotiator Server (Node.js + TS)                │
-│                                                                              │
-│  ┌─────────────────────┐   ┌──────────────────────┐   ┌───────────────────┐ │
-│  │ CallSessionController│◄─►│ Claude Haiku / DeepSeek│   │ Leverage & Savings│ │
-│  │ State Machine:       │   │ Client + AbortSignal │   │ Intelligence      │ │
-│  │ onboarding ->        │   │ (or Mock Fallback)   │   │ (0-100 + $/yr)    │ │
-│  │ negotiating <->      │   └──────────────────────┘   └───────────────────┘ │
-│  │ frozen_coach ->      │                                                    │
-│  │ debrief              │   ┌──────────────────────┐   ┌───────────────────┐ │
-│  └──────────┬──────────┘   │ Neon Postgres Repo   │   │ DashboardHub      │ │
-│             │              │ (Auto-fallback: Mem) │   │ WSS /dashboard-ws │ │
-│             └─────────────►└──────────────────────┘   └─────────┬─────────┘ │
-└─────────────────────────────────────────────────────────────────┼───────────┘
-                                                                  ▼
-                                               ┌──────────────────────────────┐
-                                               │ Companion Live Web Dashboard │
-                                               │ + Built-in /ws Simulator     │
-                                               └──────────────────────────────┘
+   📞 Caller (+1 269 241-3421)
+   voice + DTMF 0 / # + barge-in
+            │
+            ▼
+ ┌───────────────────────────────────────────┐
+ │ Twilio Programmable Voice                 │
+ │ POST /twiml → <ConversationRelay>         │
+ │ Deepgram Nova-3 STT · ElevenLabs TTS      │
+ │ dtmfDetection · interruptible             │
+ └────────────────────┬──────────────────────┘
+                      │ WSS /ws  (setup, prompt, dtmf, interrupt)
+                      ▼
+ ┌───────────────────────────────────────────────────────────────────────┐
+ │ Freeze-Frame Negotiator — Node.js + TypeScript (Express + ws)         │
+ │                                                                       │
+ │  CallSessionController            Speech normalizer                   │
+ │  onboarding → negotiating ⇄       $3,200 → "three thousand            │
+ │  frozen_coach → debrief           two hundred dollars" for TTS        │
+ │         │                                                             │
+ │         ├──► LLM (streaming)                                          │
+ │         │     1. Claude Haiku 5.5 (claude-haiku-5-5, SSE)             │
+ │         │        thinking: { type: "disabled" }                       │
+ │         │     2. DeepSeek (deepseek-chat)      ← automatic fallback   │
+ │         │     3. Deterministic mock            ← last resort          │
+ │         │                                                             │
+ │         ├──► Neon Postgres (sessions, scorecards) · memory fallback   │
+ │         └──► DashboardHub ── WSS /dashboard-ws ──► Live Control Room  │
+ └───────────────────────────────────────────────────────────────────────┘
 ```
 
+**Resilience rules**
+
+- If Anthropic errors, times out, or returns **empty text**, the turn falls through to DeepSeek, then to the mock, so the caller never hears silence.
+- Interrupts and DTMF `0` / `#` bypass the per-call message queue and abort the active stream immediately.
+- Dollar amounts are normalized into natural spoken English before they reach TTS.
+
+### Stack
+
+| Layer | Technology |
+| --- | --- |
+| Telephony | Twilio Programmable Voice + **ConversationRelay** (Deepgram Nova-3 STT, ElevenLabs TTS, DTMF, barge-in) |
+| Server | Node.js, TypeScript, Express, `ws` |
+| LLM | **Claude Haiku 5.5** (`claude-haiku-5-5`, native Anthropic streaming SSE) → DeepSeek `deepseek-chat` → deterministic mock |
+| Database | **Neon Postgres** (`pg`), in-memory fallback |
+| Control Room | Static web app (`public/`) fed by `/dashboard-ws`, with a built-in ConversationRelay simulator |
+| Hosting | Render (Docker) |
+| Tests | Vitest |
+
 ---
 
-## Scenarios Included
+## Verified results
 
-| Key | Scenario | Opponent | Annual Stakes |
-| --- | --- | --- | --- |
-| `1` | **Rent Reduction Showdown** | Marcus Vance, Senior Leasing Manager | $2,200 → $2,450/mo hike (**$3,000–$3,600/yr**) |
-| `2` | **Salary Raise Negotiation** | Claire Sterling, VP of Engineering | $115k → $130k base (**$15,000/yr**) |
-| `3` | **Hostile Retention Cancellation** | Derek Cole, ApexStream Retention | $149/mo bundle + $180 ETF (**$1,968/yr**) |
+| Check | Result |
+| --- | --- |
+| Vitest suite | **44/44 passing** |
+| Claude Haiku 5.5 — opponent, time to first token | **~433–498 ms** |
+| Claude Haiku 5.5 — Freeze-Frame Coach, time to first token | **~469–791 ms** |
+| Production `/health` | `mode: "live"`, `llmProvider: "anthropic"`, `dbBackend: "postgres"` |
+| License | MIT |
 
 ---
 
-## Quick Start (Local Development)
+## Local setup
 
 ```bash
-# 1. Install dependencies
+git clone https://github.com/Raifeeer/freeze-frame-negotiator.git
+cd freeze-frame-negotiator
 npm install
-
-# 2. Configure environment (optional — works out of the box in deterministic mock mode)
-cp .env.example .env
-
-# 3. Run in development mode
-npm run dev
-
-# 4. Open Live Dashboard + Built-in ConversationRelay Simulator
-open http://localhost:3000
+cp .env.example .env     # optional — runs in deterministic mock mode with no keys
+npm run dev              # http://localhost:3000
 ```
 
-### Build & Test
+### Build & test
 
 ```bash
-npm run build   # TypeScript strict compile -> dist/
-npm test        # Full Vitest unit + WebSocket integration suite
+npm run build   # TypeScript compile → dist/
+npm test        # Vitest unit + WebSocket integration suite (44 tests)
+npm start       # run the compiled server
 ```
 
----
+### Environment variables
 
-## Environment Variables
-
-| Variable | Default | Description |
+| Variable | Required | Description |
 | --- | --- | --- |
-| `PORT` | `3000` | HTTP & WebSocket listening port |
-| `PUBLIC_HOST` | *(request host)* | Public hostname used in `wss://<host>/ws` TwiML |
-| `ANTHROPIC_API_KEY` | *(empty)* | Anthropic API key; enables native streaming **Claude Haiku** (primary, lowest-latency provider) |
-| `ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | Anthropic API base URL |
-| `ANTHROPIC_MODEL` | `claude-haiku-5-5` | Anthropic model identifier |
-| `DEEPSEEK_API_KEY` | *(empty)* | DeepSeek API key for live streaming LLM replies (alternative; automatic fallback if Anthropic errors) |
-| `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | OpenAI-compatible chat completions base URL |
-| `DEEPSEEK_MODEL` | `deepseek-chat` | Model identifier |
-| `LLM_MODE` | `auto` | `auto` (live if any key set, else mock), `live`, or `mock`. Provider order: Anthropic > DeepSeek > mock |
-| `OPPONENT_VOICE` | `UgBBYS2sOqTuMpoF3BR0` | ElevenLabs voice ID for Opponent (`en-US`) |
-| `COACH_VOICE` | `onwK4e9ZLuTAKqWW03F9` | ElevenLabs voice ID for Tactical Coach (`en-GB`) |
-| `TWILIO_VALIDATE_SIGNATURE` | `false` | Set `true` to enforce `X-Twilio-Signature` HMAC-SHA1 verification on `POST /twiml` |
-| `TWILIO_AUTH_TOKEN` | *(empty)* | Twilio Auth Token (required when signature validation is enabled) |
-| `DATABASE_URL` | *(empty)* | Neon Postgres connection string; falls back seamlessly to in-memory store |
+| `ANTHROPIC_API_KEY` | Recommended | Enables **Claude Haiku 5.5** (`claude-haiku-5-5`) as the primary streaming provider. |
+| `DEEPSEEK_API_KEY` | Optional | Enables **DeepSeek** (`deepseek-chat`); used as automatic fallback if Anthropic fails. |
+| `DATABASE_URL` | Optional | **Neon Postgres** connection string. Without it, sessions are kept in memory. |
+| `LLM_MODE` | Optional | `auto` (default: live if any key is set, else mock), `live`, or `mock`. Provider order: Anthropic → DeepSeek → mock. |
+
+Other optional settings (`PORT`, `PUBLIC_HOST`, `ANTHROPIC_MODEL`, `DEEPSEEK_MODEL`, ElevenLabs voice IDs, Twilio signature validation) are documented in [`.env.example`](.env.example).
 
 ---
 
-## Twilio ConversationRelay Setup
+## Twilio setup
 
-1. Deploy this server to a 24/7 WebSocket-friendly host (see Deployment below) so long calls never hit serverless timeouts.
-2. In the **Twilio Console → Phone Numbers → Manage → Active Numbers**, select your US number.
-3. Under **Voice Configuration → A call comes in**, set Webhook to:
-   - **URL:** `https://<your-host>/twiml`
-   - **HTTP:** `POST`
-4. Save and dial the number!
-
----
-
-## 24/7 Deployment Options (No 300s Serverless Timeouts)
-
-A production `Dockerfile` is included so you can deploy anywhere with persistent WebSockets:
-
-- **Fly.io:** `fly launch --dockerfile Dockerfile` + `fly secrets set ANTHROPIC_API_KEY=... DATABASE_URL=...` (or `DEEPSEEK_API_KEY`)
-- **Render:** Create a **Web Service** using the included `Dockerfile`, set `PUBLIC_HOST` to your `.onrender.com` domain, plus `ANTHROPIC_API_KEY` (primary) or `DEEPSEEK_API_KEY`, and `DATABASE_URL`.
-- **Railway / Google Cloud Run:** Point directly at the repo with the `Dockerfile` (Cloud Run supports WebSockets up to 60 min per request).
-
----
-
-## 2-Minute Judging Demo Script
-
-1. **Open the Live Dashboard** (`/`) side-by-side with your phone (or use the built-in Simulator).
-2. **Dial the Twilio number** and press **`1`** for *Rent Reduction Showdown*. Marcus immediately pushes a $250/mo hike.
-3. **Interrupt Marcus mid-sentence**—watch the dashboard log the interruption and see Marcus react naturally to being cut off.
-4. **Press `0` (Freeze-Frame):** The dashboard turns electric ice-blue (**❄️ FROZEN — TACTICAL COACH**), the voice switches to the British Tactical Coach, and whispers your exact comps + vacancy-cost anchor.
-5. **Press `0` again to Unfreeze** and deliver the Coach's line. Marcus concedes flat $2,200/mo rent + waived $200 renewal fee—the live savings counter jumps to **$3,200/yr**.
-6. **Press `#` for Spoken Debrief** to hear your final scorecard and see it persisted in Past Sessions.
+1. Deploy the server to a host with persistent WebSockets (a `Dockerfile` is included; production runs on Render).
+2. In **Twilio Console → Phone Numbers → Active Numbers**, open your number.
+3. Under **Voice Configuration → A call comes in**, set the webhook to `https://<your-host>/twiml` with **HTTP POST**.
+4. Save and call the number.
 
 ---
 
 ## License
 
-MIT License — Copyright (c) 2026 Cristian Dicen. See [LICENSE](./LICENSE).
+[MIT](LICENSE) © 2026 Cristian Dicen
