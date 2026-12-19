@@ -396,7 +396,6 @@ export class AnthropicStreamingClient implements LlmClient {
       body: JSON.stringify({
         model: this.model,
         max_tokens: 220,
-        temperature: 0.7,
         system,
         messages,
         stream: true,
@@ -405,7 +404,8 @@ export class AnthropicStreamingClient implements LlmClient {
     });
 
     if (!response.ok || !response.body) {
-      throw new Error("Anthropic API error: HTTP " + response.status);
+      const detail = (await response.text().catch(() => "")).slice(0, 200).replace(/\s+/g, " ").trim();
+      throw new Error("Anthropic API error: HTTP " + response.status + (detail ? " - " + detail : ""));
     }
 
     const reader = response.body.getReader();

@@ -93,6 +93,7 @@ describe("Anthropic SSE parser", () => {
       const body = JSON.parse(String(init.body));
       expect(body.model).toBe("claude-haiku-5-5");
       expect(body.stream).toBe(true);
+      expect(body).not.toHaveProperty("temperature");
       expect(body.system).toContain("Marcus Vance");
       expect(body.messages[0].role).toBe("user");
       expect((init.headers as Record<string, string>)["anthropic-version"]).toBe("2023-06-01");
@@ -133,6 +134,20 @@ describe("Anthropic SSE parser", () => {
     await expect(p).rejects.toMatchObject({ name: "AbortError" });
   });
 });
+
+  it("includes a short snippet of the API error body in thrown errors", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "`temperature` is deprecated for this model." } }) + "x".repeat(500), { status: 400 })
+      )
+    );
+    const client = new AnthropicStreamingClient("k", "https://api.anthropic.com", "claude-haiku-5-5");
+    await expect(client.streamReply(req(), () => {}, new AbortController().signal)).rejects.toThrow(/Anthropic API error: HTTP 400 - .*temperature.*deprecated/);
+    await client.streamReply(req(), () => {}, new AbortController().signal).catch((e: Error) => {
+      expect(e.message.length).toBeLessThan(260);
+    });
+  });
 
 describe("Anthropic message normalization", () => {
   it("pulls system out and keeps alternating roles", () => {
