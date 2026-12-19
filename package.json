@@ -1,0 +1,41 @@
+{
+  "name": "freeze-frame-negotiator",
+  "version": "1.0.0",
+  "description": "Real-time Twilio ConversationRelay voice negotiation trainer with a live Freeze-Frame Tactical Coach (press 0 mid-call).",
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "keywords": [
+    "twilio",
+    "conversation-relay",
+    "voice-ai",
+    "hackathon",
+    "negotiation",
+    "deepseek",
+    "websocket"
+  ],
+  "author": "Cristian Dicen",
+  "license": "MIT",
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "pg": "^8.13.3",
+    "ws": "^8.18.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.13.5",
+    "@types/pg": "^8.11.11",
+    "@types/ws": "^8.18.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.7"
+  }
+}

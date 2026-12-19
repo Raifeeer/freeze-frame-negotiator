@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Freeze-Frame Negotiator — Live Voice AI Console</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark">FF</span>
+        <div>
+          <h1>Freeze-Frame Negotiator</h1>
+          <p class="subtitle">Twilio ConversationRelay &middot; Track 1 Voice AI Agent</p>
+        </div>
+      </div>
+      <div class="topbar-status">
+        <span id="healthBadge" class="pill pill-muted">Connecting...</span>
+        <span id="modeBadge" class="pill pill-muted">LLM: --</span>
+        <span id="dbBadge" class="pill pill-muted">DB: --</span>
+      </div>
+    </header>
+
+    <main class="layout">
+      <!-- Live State Banner -->
+      <section id="stateBanner" class="state-banner state-standby" aria-live="polite">
+        <div class="banner-left">
+          <span id="bannerDot" class="pulse-dot"></span>
+          <div>
+            <div id="bannerTitle" class="banner-title">STANDBY — READY FOR INCOMING CALL</div>
+            <div id="bannerSub" class="banner-sub">
+              Dial your Twilio number or launch the Interactive ConversationRelay Simulator below.
+            </div>
+          </div>
+        </div>
+        <div class="banner-right">
+          <span id="voiceTag" class="voice-chip">TTS Voice: Opponent (en-US)</span>
+          <span id="callSidTag" class="sid-chip">No active CallSid</span>
+        </div>
+      </section>
+
+      <!-- Metrics Row -->
+      <section class="metrics-grid">
+        <div class="card metric-card">
+          <div class="metric-label">Live Leverage Score</div>
+          <div class="metric-value-row">
+            <span id="leverageVal" class="metric-big">45</span>
+            <span class="metric-unit">/ 100</span>
+          </div>
+          <div class="gauge-track">
+            <div id="leverageBar" class="gauge-fill" style="width: 45%"></div>
+          </div>
+          <div id="lastTactic" class="metric-hint">Waiting for opening move...</div>
+        </div>
+
+        <div class="card metric-card">
+          <div class="metric-label">Estimated Annual Savings</div>
+          <div class="metric-value-row">
+            <span id="savingsVal" class="metric-big savings-green">$0</span>
+            <span class="metric-unit">/ yr</span>
+          </div>
+          <div id="concessionsCount" class="metric-hint">0 concessions captured</div>
+        </div>
+
+        <div class="card metric-card">
+          <div class="metric-label">Tactical Telemetry</div>
+          <div class="telemetry-row">
+            <div>
+              <div id="freezeCountVal" class="telemetry-num">0</div>
+              <div class="telemetry-label">Freeze-Frames (0)</div>
+            </div>
+            <div>
+              <div id="interruptCountVal" class="telemetry-num">0</div>
+              <div class="telemetry-label">Interrupts</div>
+            </div>
+            <div>
+              <div id="turnsCountVal" class="telemetry-num">0</div>
+              <div class="telemetry-label">Caller Turns</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card metric-card">
+          <div class="metric-label">Concessions Won</div>
+          <ul id="concessionsList" class="concessions-list">
+            <li class="empty-item">Press 0 mid-call to summon Tactical Coach and win concessions.</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- Main Split: Live Transcript + Interactive Simulator -->
+      <section class="workspace-grid">
+        <!-- Live Transcript -->
+        <div class="card transcript-card">
+          <div class="card-header">
+            <h2>Live Dual-Speaker Transcript</h2>
+            <span id="scenarioTag" class="pill pill-muted">No scenario selected</span>
+          </div>
+          <div id="transcriptFeed" class="transcript-feed">
+            <div class="empty-state">
+              Transcript streams here in real time from both phone calls and the browser simulator.
+            </div>
+          </div>
+        </div>
+
+        <!-- Built-in ConversationRelay Simulator -->
+        <div class="card simulator-card">
+          <div class="card-header">
+            <h2>Interactive ConversationRelay Simulator</h2>
+            <span id="simStatus" class="pill pill-muted">Disconnected</span>
+          </div>
+          <p class="sim-desc">
+            Connects directly to <code>/ws</code> using the real Twilio ConversationRelay JSON protocol
+            (<code>setup</code>, <code>dtmf</code>, <code>prompt</code>, <code>interrupt</code>).
+          </p>
+
+          <div class="sim-controls-row">
+            <button id="btnStartCall" class="btn btn-primary">Start Simulated Call</button>
+            <button id="btnHangUp" class="btn btn-ghost" disabled>Hang Up</button>
+          </div>
+
+          <div class="sim-section-label">1. Select Scenario (DTMF Keypad)</div>
+          <div class="dtmf-grid">
+            <button class="btn btn-dtmf" data-digit="1" disabled>
+              <strong>1</strong>
+              <span>Rent Reduction</span>
+            </button>
+            <button class="btn btn-dtmf" data-digit="2" disabled>
+              <strong>2</strong>
+              <span>Salary Raise</span>
+            </button>
+            <button class="btn btn-dtmf" data-digit="3" disabled>
+              <strong>3</strong>
+              <span>Hostile Cancel</span>
+            </button>
+          </div>
+
+          <div class="sim-section-label">2. Signature Mid-Call Controls</div>
+          <div class="tactical-actions">
+            <button id="btnFreeze" class="btn btn-freeze" disabled>
+              ❄️ Press 0 — FREEZE / UNFREEZE COACH
+            </button>
+            <div class="tactical-subrow">
+              <button id="btnInterrupt" class="btn btn-warn" disabled>⚡ Interrupt Opponent</button>
+              <button id="btnDebrief" class="btn btn-success" disabled># Spoken Debrief</button>
+            </div>
+          </div>
+
+          <div class="sim-section-label">3. Speak / Send Caller Utterance</div>
+          <form id="promptForm" class="prompt-form">
+            <input
+              id="promptInput"
+              type="text"
+              placeholder="Say your negotiation line (or ask Coach while frozen)..."
+              autocomplete="off"
+              disabled
+            />
+            <button id="btnSendPrompt" type="submit" class="btn btn-primary" disabled>Send</button>
+          </form>
+
+          <div class="quick-lines">
+            <span class="quick-label">Quick moves:</span>
+            <button class="chip-btn" data-line="Comparable two-bedrooms on this block are 2,150 dollars, and one month of vacancy costs you 2,200. Hold my rent flat at 2,200 for an 18-month lease." disabled>
+              Rent Anchor
+            </button>
+            <button class="chip-btn" data-line="I delivered the Q4 launch revenue impact and market comps are at 130,000. Let us discuss a re-level or a 5,000 dollar retention bonus." disabled>
+              Salary Benchmark
+            </button>
+            <button class="chip-btn" data-line="I do not consent to a new contract. Waive the 180 dollar early termination fee, cancel effective today, and give me my confirmation code." disabled>
+              Cancel Boundary
+            </button>
+          </div>
+
+          <div class="sim-section-label">Raw ConversationRelay Stream Output</div>
+          <div id="simStreamBox" class="sim-stream-box">Waiting for /ws connection...</div>
+        </div>
+      </section>
+
+      <!-- Past Sessions & Scorecards -->
+      <section class="card sessions-card">
+        <div class="card-header">
+          <h2>Past Sessions &amp; Scorecards</h2>
+          <button id="btnRefreshSessions" class="btn btn-ghost btn-sm">Refresh</button>
+        </div>
+        <div class="table-wrap">
+          <table class="sessions-table">
+            <thead>
+              <tr>
+                <th>CallSid</th>
+                <th>Scenario</th>
+                <th>Phase</th>
+                <th>Leverage</th>
+                <th>Est. Annual Savings</th>
+                <th>Freezes / Interrupts</th>
+                <th>Top Takeaway</th>
+              </tr>
+            </thead>
+            <tbody id="sessionsTbody">
+              <tr>
+                <td colspan="7" class="empty-cell">No sessions recorded yet.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <script src="/app.js" defer></script>
+  </body>
+</html>

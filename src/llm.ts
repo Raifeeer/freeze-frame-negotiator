@@ -1,0 +1,294 @@
+import { AppConfig, resolveEffectiveLlmMode } from "./config.js";
+import { SCENARIOS } from "./scenarios.js";
+import { NegotiationMetrics, ScenarioId, TurnRecord } from "./types.js";
+
+export interface LlmStreamRequest {
+  role: "opponent" | "coach";
+  scenarioId: ScenarioId;
+  history: TurnRecord[];
+  callerUtterance?: string;
+  lastOpponentLine: string;
+  interruptedUtterance?: string | null;
+  metrics: NegotiationMetrics;
+}
+
+export interface LlmClient {
+  readonly mode: "live" | "mock";
+  streamReply(
+    request: LlmStreamRequest,
+    onToken: (token: string) => void,
+    signal: AbortSignal
+  ): Promise<string>;
+}
+
+interface ChatMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
+function buildMessages(req: LlmStreamRequest): ChatMessage[] {
+  const scenario = SCENARIOS[req.scenarioId];
+
+  if (req.role === "coach") {
+    const recentNegotiation = req.history
+      .filter((t) => t.speaker === "caller" || t.speaker === "opponent")
+      .slice(-6)
+      .map((t) => `${t.speaker === "caller" ? "Caller" : scenario.opponentName}: ${t.text}`)
+      .join("\n");
+
+    const userContext = [
+      `Current leverage score: ${req.metrics.leverageScore}/100.`,
+      `Estimated annual savings so far: $${req.metrics.estimatedAnnualSavingsUsd}.`,
+      `Opponent's exact last line: "${req.lastOpponentLine || scenario.openingLine}"`,
+      recentNegotiation ? `Recent exchange:\n${recentNegotiation}` : "",
+      req.callerUtterance
+        ? `Caller asks Coach while frozen: "${req.callerUtterance}"`
+        : "Caller just pressed 0 to freeze the scene. Give an immediate 1-2 sentence tactical counter-move they can say word-for-word when they press 0 to unfreeze.",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+
+    return [
+      { role: "system", content: scenario.coachSystemPrompt },
+      { role: "user", content: userContext },
+    ];
+  }
+
+  // Opponent role
+  const systemExtras: string[] = [scenario.opponentSystemPrompt];
+  if (req.interruptedUtterance) {
+    systemExtras.push(
+      `IMPORTANT: The caller just interrupted you mid-sentence right after you said "${req.interruptedUtterance}". React naturally to being cut off, stay in character, and respond to what they just said.`
+    );
+  }
+  systemExtras.push(
+    `Current caller leverage score is ${req.metrics.leverageScore}/100. If their leverage is 65 or higher and they make a specific, well-reasoned ask, begin granting realistic concessions.`
+  );
+
+  const messages: ChatMessage[] = [{ role: "system", content: systemExtras.join(" ") }];
+
+  // Only include negotiation turns (hide coach whispers from opponent!)
+  const negotiationTurns = req.history
+    .filter((t) => t.speaker === "caller" || t.speaker === "opponent")
+    .slice(-12);
+
+  for (const turn of negotiationTurns) {
+    messages.push({
+      role: turn.speaker === "caller" ? "user" : "assistant",
+      content: turn.text,
+    });
+  }
+
+  if (req.callerUtterance) {
+    const lastMsg = messages[messages.length - 1];
+    if (!lastMsg || lastMsg.role !== "user" || lastMsg.content !== req.callerUtterance) {
+      messages.push({ role: "user", content: req.callerUtterance });
+    }
+  }
+
+  return messages;
+}
+
+export class DeepSeekStreamingClient implements LlmClient {
+  public readonly mode = "live" as const;
+
+  constructor(
+    private readonly apiKey: string,
+    private readonly baseUrl: string,
+    private readonly model: string
+  ) {}
+
+  async streamReply(
+    request: LlmStreamRequest,
+    onToken: (token: string) => void,
+    signal: AbortSignal
+  ): Promise<string> {
+    const messages = buildMessages(request);
+
+    const response = await fetch(`${this.baseUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${this.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: this.model,
+        messages,
+        stream: true,
+        temperature: request.role === "coach" ? 0.5 : 0.75,
+        max_tokens: request.role === "coach" ? 95 : 140,
+      }),
+      signal,
+    });
+
+    if (!response.ok || !response.body) {
+      throw new Error(`DeepSeek API error: HTTP ${response.status}`);
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let buffer = "";
+    let fullText = "";
+
+    try {
+      while (true) {
+        if (signal.aborted) {
+          throw new DOMException("Stream aborted", "AbortError");
+        }
+        const { value, done } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith("data:")) continue;
+          const payload = line.slice(5).trim();
+          if (!payload || payload === "[DONE]") continue;
+
+          try {
+            const parsed = JSON.parse(payload);
+            const delta: string | undefined = parsed?.choices?.[0]?.delta?.content;
+            if (delta) {
+              fullText += delta;
+              onToken(delta);
+            }
+          } catch {
+            // Ignore partial JSON frames
+          }
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    return fullText.trim();
+  }
+}
+
+export class MockNegotiationClient implements LlmClient {
+  public readonly mode = "mock" as const;
+
+  constructor(private readonly chunkDelayMs = 4) {}
+
+  async streamReply(
+    request: LlmStreamRequest,
+    onToken: (token: string) => void,
+    signal: AbortSignal
+  ): Promise<string> {
+    const reply = this.generateDeterministicReply(request);
+    const words = reply.split(/(\s+)/).filter((w) => w.length > 0);
+    let emitted = "";
+
+    for (const chunk of words) {
+      if (signal.aborted) {
+        throw new DOMException("Stream aborted", "AbortError");
+      }
+      emitted += chunk;
+      onToken(chunk);
+      if (this.chunkDelayMs > 0) {
+        await sleep(this.chunkDelayMs, signal);
+      }
+    }
+
+    return emitted.trim();
+  }
+
+  private generateDeterministicReply(req: LlmStreamRequest): string {
+    const utterance = (req.callerUtterance || "").toLowerCase();
+    const interruptedPrefix = req.interruptedUtterance
+      ? "Hold on—you cut me off there, but alright, I hear you. "
+      : "";
+
+    if (req.role === "coach") {
+      if (req.scenarioId === "rent") {
+        if (req.callerUtterance) {
+          return "Anchor at twenty-two hundred flat for an eighteen-month lease and remind Marcus that one month of vacancy costs him twenty-two hundred dollars plus turnover fees.";
+        }
+        return "Marcus is bluffing on market comps. When you unfreeze, say: I have paid on time every month and comparable units down the street are twenty-one fifty—hold my rent at twenty-two hundred flat or I start touring this weekend.";
+      }
+      if (req.scenarioId === "salary") {
+        if (req.callerUtterance) {
+          return "Do not accept a vague six-month promise. Ask Claire for an off-cycle re-level to one twenty-eight thousand or a written five thousand dollar retention bonus with a ninety-day review.";
+        }
+        return "Frozen bands are a policy shield, not a hard ceiling. Counter with your quantified revenue impact and ask for a re-level to one thirty thousand, or a five thousand dollar retention bonus today.";
+      }
+      // cancel
+      if (req.callerUtterance) {
+        return "Refuse any new contract. Say calmly: I do not consent to a renewal—waive the one eighty fee, cancel effective today, and give me my confirmation code.";
+      }
+      return "Derek is stalling to lock you into a new term. Unfreeze and say firmly: I am not interested in loyalty bundles—waive the one eighty early termination fee, close my account effective today, and read me the confirmation number.";
+    }
+
+    // Opponent deterministic responses
+    const strongMove =
+      req.metrics.leverageScore >= 58 ||
+      /(comp|vacancy|move out|walk away|offer|impact|revenue|supervisor|confirmation|waive|2,200|2200|2,150|2150|130|128|125|effective today|do not consent)/i.test(
+        utterance
+      );
+
+    const veryStrongMove =
+      req.metrics.leverageScore >= 68 ||
+      /(18[- ]month|eighteen[- ]month|touring|written|fcc|supervisor|confirmation|re-level|competing offer)/i.test(
+        utterance
+      );
+
+    if (req.scenarioId === "rent") {
+      if (veryStrongMove) {
+        return `${interruptedPrefix}Alright, you know your numbers and I do not want a vacant unit next month. If you sign today, I can keep your rent flat at 2,200 dollars a month and waive the 200 dollar renewal fee.`;
+      }
+      if (strongMove) {
+        return `${interruptedPrefix}Look, you have been a solid tenant, so I can ask ownership to meet halfway at 2,325 dollars a month. That is already a hundred twenty-five off the renewal sheet—can we lock that in?`;
+      }
+      return `${interruptedPrefix}I hear you, but every renovated two-bedroom on this block is leasing at twenty-five hundred right now. Corporate set the renewal at twenty-four fifty and my hands are tied unless you give me a real reason to take it upstairs.`;
+    }
+
+    if (req.scenarioId === "salary") {
+      if (veryStrongMove) {
+        return `${interruptedPrefix}Fair point—losing you would cost us way more than the band delta. Let me take a re-level to 128,000 dollars to HR along with a 5,000 dollar retention bonus so we keep you leading the roadmap.`;
+      }
+      if (strongMove) {
+        return `${interruptedPrefix}You did carry the Q4 launch, I will give you that. Base bands are still tight, but I could push for an off-cycle bump to 123,000 dollars or a 5,000 dollar performance bonus.`;
+      }
+      return `${interruptedPrefix}I really value your work, but finance locked base bands across engineering this quarter. Everyone is getting three percent right now, and we can revisit compensation in six months.`;
+    }
+
+    // cancel
+    if (veryStrongMove) {
+      return `${interruptedPrefix}Okay, I am noting your request on the account. I will waive the 180 dollar early termination fee and process your cancellation effective today—your confirmation code is AX-9042.`;
+    }
+    if (strongMove) {
+      return `${interruptedPrefix}Wait, before I close the line, I can drop your rate by 50 dollars off to 99 dollars a month and waive the 180 dollar termination fee if you stay with us—how does that sound?`;
+    }
+    return `${interruptedPrefix}Hold on, canceling today triggers the 180 dollar early termination fee automatically. Let me check if I can add a loyalty credit so you do not lose your Premier channels.`;
+  }
+}
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(resolve, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException("Stream aborted", "AbortError"));
+    };
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+export function createLlmClient(config: AppConfig, options?: { mockDelayMs?: number }): LlmClient {
+  const effectiveMode = resolveEffectiveLlmMode(config);
+  if (effectiveMode === "live" && config.deepseekApiKey) {
+    return new DeepSeekStreamingClient(
+      config.deepseekApiKey,
+      config.deepseekBaseUrl,
+      config.deepseekModel
+    );
+  }
+  return new MockNegotiationClient(options?.mockDelayMs ?? 4);
+}
