@@ -279,3 +279,114 @@ describe("Claude Haiku 5.5 streaming compatibility", () => {
     expect(p.stopped).toBe(true);
   });
 });
+
+describe("empty Coach reply fix (Claude Haiku 5.5 adaptive thinking)", () => {
+  const coachThinkingOnlyStream =
+    'event: message_start\ndata: {"type":"message_start","message":{"usage":{"output_tokens":4}}}\n\n' +
+    'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}\n\n' +
+    'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"abc"}}\n\n' +
+    'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n' +
+    'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":220,"output_tokens_details":{"thinking_tokens":220}}}\n\n' +
+    'event: message_stop\ndata: {"type":"message_stop"}\n\n';
+  const textStream = (text: string) =>
+    'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n' +
+    "event: content_block_delta\ndata: " + JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text } }) + "\n\n" +
+    'event: message_stop\ndata: {"type":"message_stop"}\n\n';
+  const sseResponse = (body: string) => new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+  const coachReq = (): LlmStreamRequest => ({ ...req(), role: "coach", callerUtterance: undefined });
+
+  it("disables thinking on Anthropic requests for coach and opponent", async () => {
+    const bodies: any[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_u: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return sseResponse(textStream("Hold at 2,200."));
+    }));
+    const client = new AnthropicStreamingClient("k", "https://api.anthropic.com", "claude-haiku-5-5");
+    await client.streamReply(coachReq(), () => {}, new AbortController().signal);
+    await client.streamReply(req(), () => {}, new AbortController().signal);
+    expect(bodies).toHaveLength(2);
+    for (const b of bodies) {
+      expect(b.thinking).toEqual({ type: "disabled" });
+      expect(b).not.toHaveProperty("temperature");
+    }
+  });
+
+  it("reproduces the thinking-only stream as an empty Anthropic reply", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => sseResponse(coachThinkingOnlyStream)));
+    const client = new AnthropicStreamingClient("k", "https://api.anthropic.com", "claude-haiku-5-5");
+    const tokens: string[] = [];
+    const reply = await client.streamReply(coachReq(), (t) => tokens.push(t), new AbortController().signal);
+    expect(reply).toBe("");
+    expect(tokens).toEqual([]);
+  });
+
+  const empty = (text = ""): LlmClient => ({
+    mode: "live",
+    async streamReply(_r, onToken) {
+      if (text) onToken(text);
+      return text;
+    },
+  });
+  const fixed = (text: string): LlmClient => ({
+    mode: "live",
+    async streamReply(_r, onToken) {
+      onToken(text);
+      return text;
+    },
+  });
+
+  it("falls back to the next provider when a provider returns an empty reply", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const client = new FallbackLlmClient([empty(), fixed("DeepSeek coach advice.")]);
+    const tokens: string[] = [];
+    const reply = await client.streamReply(coachReq(), (t) => tokens.push(t), new AbortController().signal);
+    expect(reply).toBe("DeepSeek coach advice.");
+    expect(tokens).toEqual(["DeepSeek coach advice."]);
+    warn.mockRestore();
+  });
+
+  it("treats a whitespace-only reply as empty and falls back", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const client = new FallbackLlmClient([empty("   \n "), fixed("Mock coach advice.")]);
+    const reply = await client.streamReply(coachReq(), () => {}, new AbortController().signal);
+    expect(reply).toBe("Mock coach advice.");
+    warn.mockRestore();
+  });
+
+  it("throws when every provider returns empty so the engine speaks its safe fallback", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const client = new FallbackLlmClient([empty(), empty(" ")]);
+    await expect(client.streamReply(coachReq(), () => {}, new AbortController().signal)).rejects.toThrow(/empty reply/);
+    warn.mockRestore();
+  });
+
+  it("does not fall back when an empty reply comes back after an abort", async () => {
+    const controller = new AbortController();
+    const abortingEmpty: LlmClient = {
+      mode: "live",
+      async streamReply() {
+        controller.abort();
+        return "";
+      },
+    };
+    const next = vi.fn(fixed("x").streamReply);
+    const client = new FallbackLlmClient([abortingEmpty, { mode: "live", streamReply: next }]);
+    await expect(client.streamReply(coachReq(), () => {}, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it("Anthropic thinking-only Coach stream falls through to DeepSeek via the chain", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (String(url).includes("anthropic")) return sseResponse(coachThinkingOnlyStream);
+      const ds = 'data: {"choices":[{"delta":{"content":"Anchor at twenty-two hundred."}}]}\n\n' + "data: [DONE]\n\n";
+      return sseResponse(ds);
+    }));
+    const client = createLlmClient(loadConfig({ ANTHROPIC_API_KEY: "a", DEEPSEEK_API_KEY: "d" }), { mockDelayMs: 0 });
+    const tokens: string[] = [];
+    const reply = await client.streamReply(coachReq(), (t) => tokens.push(t), new AbortController().signal);
+    expect(reply).toBe("Anchor at twenty-two hundred.");
+    expect(tokens.join("")).toBe("Anchor at twenty-two hundred.");
+    warn.mockRestore();
+  });
+});

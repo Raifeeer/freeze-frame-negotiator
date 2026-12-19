@@ -399,6 +399,10 @@ export class AnthropicStreamingClient implements LlmClient {
         system,
         messages,
         stream: true,
+        // Claude Haiku 5.5 thinks adaptively by default; on the Coach prompt it can spend the
+        // whole 220-token budget thinking (stop_reason max_tokens) and emit no text at all.
+        // Voice replies must start speaking fast, so thinking is disabled.
+        thinking: { type: "disabled" },
       }),
       signal,
     });
@@ -471,7 +475,7 @@ export class FallbackLlmClient implements LlmClient {
       const client = this.chain[i];
       let emitted = "";
       try {
-        return await client.streamReply(
+        const reply = await client.streamReply(
           request,
           (token) => {
             emitted += token;
@@ -479,6 +483,15 @@ export class FallbackLlmClient implements LlmClient {
           },
           signal
         );
+        if (signal.aborted) {
+          throw new DOMException("Stream aborted", "AbortError");
+        }
+        if (reply.trim().length === 0 && emitted.trim().length === 0) {
+          // A provider that "succeeds" with silence (e.g. Claude Haiku 5.5 burning
+          // max_tokens on thinking) must never leave the caller hearing nothing.
+          throw new Error("empty reply (no spoken text)");
+        }
+        return reply.trim().length > 0 ? reply : emitted.trim();
       } catch (err) {
         if (isAbortError(err, signal)) throw err;
         lastError = err;
