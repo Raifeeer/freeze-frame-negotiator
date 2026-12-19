@@ -1,44 +1,112 @@
 :root {
-  --bg: #080c14;
-  --surface: #111827;
-  --surface-2: #172033;
-  --border: #263248;
-  --text: #f3f6fc;
-  --muted: #94a3b8;
-  --red: #ef4444;
-  --red-glow: rgba(239, 68, 68, 0.22);
+  --bg-canvas: #080a0f;
+  --bg-surface: #0e121a;
+  --bg-recessed: #0a0d13;
+  --bg-elevated: #141a25;
+  --bg-hover: #1a2230;
+
+  --border: #1e2636;
+  --border-strong: #2b374d;
+
+  --text: #f1f5f9;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+
+  /* State signal colors — restrained so transitions hit hard */
+  --live: #ff5a36;
+  --live-amber: #f59e0b;
+  --live-surface: #18100f;
+  --live-border: rgba(255, 90, 54, 0.55);
+
   --ice: #38bdf8;
-  --ice-glow: rgba(56, 189, 248, 0.24);
-  --green: #22c55e;
-  --amber: #f59e0b;
-  --purple: #a78bfa;
-  --radius: 12px;
+  --ice-bright: #bae6fd;
+  --ice-surface: #081722;
+  --ice-border: rgba(56, 189, 248, 0.65);
+
+  --emerald: #10b981;
+  --emerald-bright: #34d399;
+  --emerald-surface: #091a15;
+
+  --radius-card: 10px;
+  --radius-ctrl: 8px;
+  --radius-chip: 6px;
+
+  --font-display: "Space Grotesk", "Inter", system-ui, -apple-system, sans-serif;
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --ease-tactile: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
+html,
 body {
   margin: 0;
-  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  background: radial-gradient(circle at top right, #111c34 0%, var(--bg) 55%);
+  padding: 0;
+  background: var(--bg-canvas);
   color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
   min-height: 100vh;
 }
 
-.topbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 16px 24px;
-  border-bottom: 1px solid var(--border);
-  background: rgba(8, 12, 20, 0.85);
-  backdrop-filter: blur(10px);
+/* Subtle tactical grid that cools/activates only when FROZEN */
+body {
+  position: relative;
+  transition: background-color 280ms var(--ease-tactile);
+}
+
+body[data-phase="frozen_coach"] {
+  background-color: #060b12;
+  background-image:
+    linear-gradient(rgba(56, 189, 248, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(56, 189, 248, 0.045) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+/* Top studio state signal rail */
+.phase-rail {
   position: sticky;
   top: 0;
-  z-index: 10;
-  gap: 12px;
+  z-index: 40;
+  height: 3px;
+  width: 100%;
+  background: var(--border-strong);
+  transition: background-color 240ms var(--ease-tactile);
+}
+
+body[data-phase="onboarding"] .phase-rail {
+  background: var(--live-amber);
+}
+
+body[data-phase="negotiating"] .phase-rail {
+  background: var(--live);
+}
+
+body[data-phase="frozen_coach"] .phase-rail {
+  background: var(--ice);
+}
+
+body[data-phase="debrief"] .phase-rail {
+  background: var(--emerald);
+}
+
+/* Top Studio Header */
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 24px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
 }
 
@@ -46,420 +114,921 @@ body {
   display: flex;
   align-items: center;
   gap: 12px;
+  min-width: 0;
 }
 
-.brand-mark {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  display: grid;
-  place-items: center;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  background: linear-gradient(135deg, var(--red), var(--ice));
-  color: #06101d;
+.brand-emblem {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  display: block;
 }
 
-.brand h1 {
+.brand-copy h1 {
   margin: 0;
-  font-size: 1.15rem;
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.15;
+  color: var(--text);
+}
+
+.brand-accent {
+  color: var(--ice);
+  font-weight: 600;
 }
 
 .subtitle {
   margin: 2px 0 0;
-  font-size: 0.8rem;
-  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.015em;
+  color: var(--text-muted);
+}
+
+/* Dialable Live Line Patch Strip */
+.dial-patch {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 7px 12px;
+  background: var(--bg-recessed);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-ctrl);
+}
+
+.dial-patch-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.dial-kicker {
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--live);
+}
+
+/* Telemetry #1: Dialable phone number in JetBrains Mono */
+.dial-number {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.dial-number:hover {
+  color: var(--ice-bright);
+}
+
+.dial-patch-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 12px;
+  border-left: 1px solid var(--border);
+}
+
+.btn-copy-phone {
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-chip);
+  padding: 4px 9px;
+  cursor: pointer;
+  transition: border-color 180ms ease, color 180ms ease, background-color 180ms ease;
+}
+
+.btn-copy-phone:hover {
+  color: var(--text);
+  border-color: var(--ice);
+  background: var(--bg-hover);
+}
+
+.btn-copy-phone.copied {
+  color: var(--emerald-bright);
+  border-color: var(--emerald);
+}
+
+.freeze-cue {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+/* Telemetry #3: Keycap badge in JetBrains Mono */
+.freeze-cue kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  margin: 0 2px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ice-bright);
+  background: var(--ice-surface);
+  border: 1px solid var(--ice-border);
+  border-radius: 4px;
 }
 
 .topbar-status {
   display: flex;
-  gap: 8px;
+  align-items: center;
+  gap: 6px;
   flex-wrap: wrap;
 }
 
+/* Status Pills — clean Inter */
 .pill {
-  font-size: 0.75rem;
-  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-chip);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   border: 1px solid var(--border);
-  background: var(--surface-2);
-  color: var(--text);
+  background: var(--bg-recessed);
+  color: var(--text-secondary);
+  white-space: nowrap;
 }
 
 .pill-muted {
-  color: var(--muted);
+  color: var(--text-secondary);
+  border-color: var(--border);
+  background: var(--bg-recessed);
 }
 
 .pill-ok {
-  border-color: rgba(34, 197, 94, 0.45);
-  color: #86efac;
-  background: rgba(34, 197, 94, 0.12);
+  color: var(--emerald-bright);
+  border-color: rgba(16, 185, 129, 0.4);
+  background: var(--emerald-surface);
 }
 
 .pill-live {
-  border-color: rgba(239, 68, 68, 0.55);
   color: #fca5a5;
-  background: rgba(239, 68, 68, 0.15);
+  border-color: rgba(255, 90, 54, 0.45);
+  background: var(--live-surface);
 }
 
-.pill-ice {
-  border-color: rgba(56, 189, 248, 0.6);
-  color: #bae6fd;
-  background: rgba(56, 189, 248, 0.16);
-}
-
+/* Main Layout */
 .layout {
-  max-width: 1360px;
+  max-width: 1420px;
   margin: 0 auto;
-  padding: 20px 24px 40px;
+  padding: 18px 24px 36px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
-}
-
-/* Dramatic State Banner */
-.state-banner {
-  border-radius: var(--radius);
-  padding: 18px 22px;
-  border: 1px solid var(--border);
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
   gap: 16px;
+}
+
+/* State Banner — High-Impact LIVE vs FROZEN Transition */
+.state-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 18px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  transition:
+    background-color 260ms var(--ease-tactile),
+    border-color 260ms var(--ease-tactile),
+    box-shadow 260ms var(--ease-tactile);
   flex-wrap: wrap;
-  transition: all 0.25s ease;
-}
-
-.state-standby {
-  background: var(--surface);
-}
-
-.state-onboarding {
-  background: linear-gradient(90deg, rgba(245, 158, 11, 0.16), var(--surface));
-  border-color: rgba(245, 158, 11, 0.5);
-}
-
-.state-negotiating {
-  background: linear-gradient(90deg, var(--red-glow), var(--surface) 65%);
-  border-color: rgba(239, 68, 68, 0.75);
-  box-shadow: 0 0 28px rgba(239, 68, 68, 0.18);
-}
-
-.state-frozen_coach {
-  background: linear-gradient(90deg, var(--ice-glow), #0d1d33 65%);
-  border-color: rgba(56, 189, 248, 0.85);
-  box-shadow: 0 0 32px rgba(56, 189, 248, 0.25);
-}
-
-.state-debrief {
-  background: linear-gradient(90deg, rgba(34, 197, 94, 0.2), var(--surface) 65%);
-  border-color: rgba(34, 197, 94, 0.7);
 }
 
 .banner-left {
   display: flex;
   align-items: center;
   gap: 14px;
+  min-width: 0;
 }
 
-.pulse-dot {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: var(--muted);
+.banner-signal {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  background: var(--bg-recessed);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-ctrl);
   flex-shrink: 0;
 }
 
-.state-negotiating .pulse-dot {
-  background: var(--red);
-  box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7);
-  animation: pulse 1.4s infinite;
+.pulse-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  flex-shrink: 0;
+  transition: background-color 220ms ease;
 }
 
-.state-frozen_coach .pulse-dot {
-  background: var(--ice);
-  box-shadow: 0 0 12px var(--ice);
+/* Hardware 5-bar VU indicator */
+.vu-meter {
+  display: flex;
+  align-items: flex-end;
+  gap: 2.5px;
+  height: 16px;
 }
 
-.state-debrief .pulse-dot {
-  background: var(--green);
+.vu-bar {
+  width: 3px;
+  height: 5px;
+  border-radius: 1px;
+  background: var(--border-strong);
+  transition: background-color 220ms ease, height 220ms ease;
 }
 
-@keyframes pulse {
-  0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
-  70% { box-shadow: 0 0 0 12px rgba(239, 68, 68, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+.vu-bar:nth-child(2) { height: 9px; }
+.vu-bar:nth-child(3) { height: 14px; }
+.vu-bar:nth-child(4) { height: 10px; }
+.vu-bar:nth-child(5) { height: 6px; }
+
+.banner-copy {
+  min-width: 0;
 }
 
 .banner-title {
-  font-size: 1.05rem;
-  font-weight: 800;
-  letter-spacing: 0.04em;
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--text);
+  line-height: 1.2;
 }
 
 .banner-sub {
-  font-size: 0.84rem;
-  color: var(--muted);
   margin-top: 3px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-secondary);
 }
 
 .banner-right {
   display: flex;
+  align-items: center;
   gap: 8px;
   flex-wrap: wrap;
 }
 
-.voice-chip,
-.sid-chip {
-  font-size: 0.78rem;
+.voice-chip {
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 600;
   padding: 5px 10px;
-  border-radius: 8px;
-  background: rgba(15, 23, 42, 0.85);
+  border-radius: var(--radius-chip);
+  background: var(--bg-recessed);
   border: 1px solid var(--border);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--text-secondary);
 }
 
-/* Metrics */
+/* Telemetry #2: CallSid badge in JetBrains Mono */
+.sid-chip {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: var(--radius-chip);
+  background: var(--bg-recessed);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+
+/* Phase: ONBOARDING */
+.state-banner.state-onboarding {
+  border-color: rgba(245, 158, 11, 0.55);
+  background: #15120b;
+}
+
+.state-banner.state-onboarding .pulse-dot {
+  background: var(--live-amber);
+  animation: studio-pulse-amber 1.4s infinite;
+}
+
+.state-banner.state-onboarding .banner-title {
+  color: #fde68a;
+}
+
+/* Phase: NEGOTIATING (LIVE CALL) */
+.state-banner.state-negotiating {
+  border-color: var(--live);
+  background: var(--live-surface);
+  box-shadow: inset 4px 0 0 var(--live);
+}
+
+.state-banner.state-negotiating .banner-signal {
+  border-color: rgba(255, 90, 54, 0.35);
+  background: #120b0a;
+}
+
+.state-banner.state-negotiating .pulse-dot {
+  background: var(--live);
+  animation: studio-pulse-live 1.2s infinite;
+}
+
+.state-banner.state-negotiating .vu-bar {
+  background: var(--live);
+  animation: vu-bounce 760ms ease-in-out infinite alternate;
+}
+
+.state-banner.state-negotiating .vu-bar:nth-child(2) { animation-delay: 120ms; }
+.state-banner.state-negotiating .vu-bar:nth-child(3) { animation-delay: 240ms; }
+.state-banner.state-negotiating .vu-bar:nth-child(4) { animation-delay: 360ms; }
+.state-banner.state-negotiating .vu-bar:nth-child(5) { animation-delay: 480ms; }
+
+.state-banner.state-negotiating .banner-title {
+  color: #ff8b70;
+}
+
+.state-banner.state-negotiating .voice-chip {
+  border-color: rgba(255, 90, 54, 0.4);
+  color: #ffb3a1;
+}
+
+/* Phase: FROZEN — TACTICAL COACH */
+.state-banner.state-frozen_coach {
+  border-color: var(--ice);
+  background: var(--ice-surface);
+  box-shadow: inset 4px 0 0 var(--ice);
+}
+
+.state-banner.state-frozen_coach .banner-signal {
+  border-color: rgba(56, 189, 248, 0.5);
+  background: #06131e;
+}
+
+.state-banner.state-frozen_coach .pulse-dot {
+  background: var(--ice);
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.2);
+}
+
+.state-banner.state-frozen_coach .vu-bar {
+  background: var(--ice);
+  animation: none;
+  height: 10px;
+}
+.state-banner.state-frozen_coach .vu-bar:nth-child(3) {
+  background: var(--ice-bright);
+  height: 15px;
+}
+
+.state-banner.state-frozen_coach .banner-title {
+  color: var(--ice-bright);
+}
+
+.state-banner.state-frozen_coach .banner-sub {
+  color: #93c5fd;
+}
+
+.state-banner.state-frozen_coach .voice-chip {
+  border-color: rgba(56, 189, 248, 0.55);
+  background: #06131e;
+  color: var(--ice-bright);
+}
+
+/* Phase: DEBRIEF */
+.state-banner.state-debrief {
+  border-color: var(--emerald);
+  background: var(--emerald-surface);
+  box-shadow: inset 4px 0 0 var(--emerald);
+}
+
+.state-banner.state-debrief .pulse-dot {
+  background: var(--emerald-bright);
+}
+
+.state-banner.state-debrief .banner-title {
+  color: var(--emerald-bright);
+}
+
+@keyframes studio-pulse-live {
+  0% { box-shadow: 0 0 0 0 rgba(255, 90, 54, 0.65); }
+  70% { box-shadow: 0 0 0 7px rgba(255, 90, 54, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(255, 90, 54, 0); }
+}
+
+@keyframes studio-pulse-amber {
+  0% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.55); }
+  70% { box-shadow: 0 0 0 6px rgba(245, 158, 11, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0); }
+}
+
+@keyframes vu-bounce {
+  0% { transform: scaleY(0.45); transform-origin: bottom; }
+  100% { transform: scaleY(1.1); transform-origin: bottom; }
+}
+
+/* Cards */
+.card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: 16px;
+  transition: border-color 240ms var(--ease-tactile);
+}
+
+body[data-phase="frozen_coach"] .transcript-card {
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+body[data-phase="negotiating"] .transcript-card {
+  border-color: rgba(255, 90, 54, 0.35);
+}
+
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.card-header h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.card-title-group {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+/* Metrics Grid */
 .metrics-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 14px;
 }
 
-.card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 16px;
+.metric-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.metric-concessions {
+  justify-content: flex-start;
+}
+
+.metric-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .metric-label {
-  font-size: 0.76rem;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--muted);
-  font-weight: 700;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: var(--text-secondary);
+}
+
+.metric-scale-tag {
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: var(--bg-recessed);
+  border: 1px solid var(--border);
 }
 
 .metric-value-row {
   display: flex;
   align-items: baseline;
   gap: 6px;
-  margin-top: 8px;
 }
 
+/* Big Metrics in Space Grotesk with tabular-nums */
 .metric-big {
-  font-size: 2rem;
-  font-weight: 800;
+  font-family: var(--font-display);
+  font-size: 34px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
   line-height: 1;
-}
-
-.savings-green {
-  color: var(--green);
+  letter-spacing: -0.03em;
+  color: var(--text);
 }
 
 .metric-unit {
-  color: var(--muted);
-  font-size: 0.85rem;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.savings-green {
+  color: var(--emerald-bright);
+}
+
+/* Precision Segmented Leverage Gauge */
+.gauge-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
 }
 
 .gauge-track {
-  height: 8px;
-  background: #1e293b;
-  border-radius: 999px;
+  position: relative;
+  height: 10px;
+  background: var(--bg-recessed);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
   overflow: hidden;
-  margin-top: 10px;
+}
+
+.gauge-track::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: repeating-linear-gradient(
+    90deg,
+    transparent 0,
+    transparent calc(10% - 2px),
+    var(--bg-recessed) calc(10% - 2px),
+    var(--bg-recessed) 10%
+  );
+  pointer-events: none;
 }
 
 .gauge-fill {
   height: 100%;
-  background: linear-gradient(90deg, var(--red), var(--amber), var(--green));
-  transition: width 0.3s ease;
+  background: var(--live-amber);
+  transition: width 320ms var(--ease-tactile), background-color 240ms ease;
+}
+
+.gauge-fill[data-zone="low"] {
+  background: var(--live);
+}
+
+.gauge-fill[data-zone="mid"] {
+  background: var(--live-amber);
+}
+
+.gauge-fill[data-zone="high"] {
+  background: var(--emerald-bright);
+}
+
+.gauge-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .metric-hint {
-  margin-top: 8px;
-  font-size: 0.8rem;
-  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
+/* Tactical Telemetry Recessed Counters — Space Grotesk tabular-nums */
 .telemetry-row {
-  display: flex;
-  justify-content: space-between;
-  margin-top: 12px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 
+.telemetry-cell {
+  padding: 10px 8px;
+  border-radius: var(--radius-ctrl);
+  background: var(--bg-recessed);
+  border: 1px solid var(--border);
+  text-align: center;
+}
+
 .telemetry-num {
-  font-size: 1.4rem;
-  font-weight: 800;
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  color: var(--text);
+}
+
+.telemetry-ice {
+  color: var(--ice);
+}
+
+.telemetry-live {
+  color: var(--live-amber);
 }
 
 .telemetry-label {
-  font-size: 0.72rem;
-  color: var(--muted);
+  margin-top: 4px;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
 }
 
+/* Concessions Ledger — Inter */
 .concessions-list {
-  margin: 8px 0 0;
-  padding: 0;
   list-style: none;
+  margin: 0;
+  padding: 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 92px;
+  max-height: 104px;
   overflow-y: auto;
 }
 
 .concessions-list li {
-  font-size: 0.78rem;
-  padding: 5px 8px;
-  border-radius: 6px;
-  background: rgba(34, 197, 94, 0.12);
-  border: 1px solid rgba(34, 197, 94, 0.3);
-  color: #bbf7d0;
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
+  padding: 6px 9px;
+  border-radius: var(--radius-chip);
+  background: var(--bg-recessed);
+  border: 1px solid var(--border);
+  font-family: var(--font-sans);
+  font-size: 12px;
+}
+
+.concessions-list li span {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.concessions-list li strong {
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--emerald-bright);
+  flex-shrink: 0;
 }
 
 .concessions-list li.empty-item {
+  justify-content: flex-start;
+  color: var(--text-muted);
+  border-style: dashed;
   background: transparent;
-  border: none;
-  color: var(--muted);
-  padding: 0;
 }
 
-/* Main split */
+/* Main Workspace Split */
 .workspace-grid {
   display: grid;
-  grid-template-columns: 1.25fr 1fr;
+  grid-template-columns: minmax(0, 1.28fr) minmax(360px, 0.92fr);
   gap: 16px;
+  align-items: stretch;
 }
 
-.card-header {
+/* Speaker Legend — Inter */
+.speaker-legend {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  margin-bottom: 12px;
-  gap: 10px;
+  gap: 12px;
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-muted);
 }
 
-.card-header h2 {
-  margin: 0;
-  font-size: 0.98rem;
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.legend-item i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+}
+
+.legend-caller i { background: #cbd5e1; }
+.legend-opponent i { background: var(--live); }
+.legend-coach i { background: var(--ice); }
+
+/* Live Dual-Speaker Transcript — ultra-clean Inter */
+.transcript-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 540px;
 }
 
 .transcript-feed {
-  height: 490px;
-  overflow-y: auto;
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding-right: 4px;
+  padding: 12px;
+  background: var(--bg-recessed);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-ctrl);
+  min-height: 455px;
+  max-height: 560px;
+  overflow-y: auto;
 }
 
 .empty-state {
-  color: var(--muted);
-  font-size: 0.88rem;
-  text-align: center;
   margin: auto;
-  max-width: 340px;
+  max-width: 380px;
+  text-align: center;
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  padding: 24px;
 }
 
 .turn-bubble {
-  padding: 10px 12px;
-  border-radius: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-ctrl);
   border: 1px solid var(--border);
-  background: var(--surface-2);
-  font-size: 0.88rem;
-  line-height: 1.45;
-}
-
-.turn-caller {
-  border-left: 3px solid var(--purple);
-}
-
-.turn-opponent {
-  border-left: 3px solid var(--red);
-}
-
-.turn-coach {
-  border-left: 3px solid var(--ice);
-  background: rgba(56, 189, 248, 0.1);
-  border-color: rgba(56, 189, 248, 0.35);
-}
-
-.turn-system {
-  border-left: 3px solid var(--muted);
-  opacity: 0.85;
-  font-style: italic;
+  border-left-width: 3px;
+  background: var(--bg-surface);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.55;
+  color: var(--text);
+  transition: opacity 240ms var(--ease-tactile), border-color 240ms ease;
 }
 
 .turn-meta {
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  font-size: 0.72rem;
-  color: var(--muted);
-  margin-bottom: 4px;
+  gap: 8px;
+  margin-bottom: 5px;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
-  font-weight: 700;
 }
 
-/* Simulator */
-.sim-desc {
-  margin: 0 0 12px;
-  font-size: 0.82rem;
-  color: var(--muted);
+.turn-meta span:last-child {
+  font-weight: 500;
+  font-size: 10.5px;
+  color: var(--text-muted);
 }
 
-.sim-desc code {
+/* Caller */
+.turn-caller {
+  border-left-color: #cbd5e1;
+  background: #121722;
+}
+.turn-caller .turn-meta span:first-child {
   color: #e2e8f0;
-  background: #1e293b;
+}
+
+/* Opponent */
+.turn-opponent {
+  border-left-color: var(--live);
+  background: #161012;
+  border-color: rgba(255, 90, 54, 0.22);
+  border-left-color: var(--live);
+}
+.turn-opponent .turn-meta span:first-child {
+  color: #ff8b70;
+}
+
+body[data-phase="frozen_coach"] .turn-opponent {
+  opacity: 0.56;
+}
+
+/* Tactical Coach */
+.turn-coach {
+  border-color: rgba(56, 189, 248, 0.45);
+  border-left: 3px solid var(--ice);
+  background: #081824;
+  color: #f0f9ff;
+}
+.turn-coach .turn-meta span:first-child {
+  color: var(--ice-bright);
+}
+
+/* System */
+.turn-system {
+  border-left-color: var(--live-amber);
+  background: #12110c;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #fde68a;
+}
+.turn-system .turn-meta span:first-child {
+  color: var(--live-amber);
+}
+
+/* Hardware Simulator Deck */
+.simulator-card {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.sim-desc {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+/* Telemetry #4: Inline /ws protocol code tokens in JetBrains Mono */
+.sim-desc code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ice-bright);
+  background: var(--bg-recessed);
+  border: 1px solid var(--border);
   padding: 1px 5px;
   border-radius: 4px;
 }
 
 .sim-section-label {
-  font-size: 0.74rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--muted);
-  margin: 14px 0 8px;
-  font-weight: 700;
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--text-secondary);
+  margin-top: 2px;
 }
 
 .sim-controls-row {
-  display: flex;
-  gap: 8px;
-}
-
-.dtmf-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: 1.4fr 1fr;
   gap: 8px;
 }
 
+/* Buttons — Tactile Studio Controls */
 .btn {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 9px 12px;
-  font-weight: 700;
-  font-size: 0.84rem;
-  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 9px 14px;
+  border-radius: var(--radius-ctrl);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
   color: var(--text);
-  background: var(--surface-2);
-  transition: transform 0.08s ease, opacity 0.15s ease, background 0.15s ease;
+  cursor: pointer;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    transform 100ms ease;
 }
 
 .btn:hover:not(:disabled) {
-  filter: brightness(1.12);
+  background: var(--bg-hover);
+  border-color: #3b4b68;
 }
 
 .btn:active:not(:disabled) {
-  transform: scale(0.98);
+  transform: translateY(1px);
 }
 
 .btn:disabled {
@@ -467,38 +1036,76 @@ body {
   cursor: not-allowed;
 }
 
+.btn-sm {
+  padding: 5px 11px;
+  font-size: 12px;
+}
+
+/* Primary Buttons in Space Grotesk */
 .btn-primary {
-  background: #2563eb;
-  border-color: #3b82f6;
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  background: #f1f5f9;
+  color: #080a0f;
+  border-color: #f1f5f9;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: #ffffff;
+  border-color: #ffffff;
 }
 
 .btn-ghost {
-  background: transparent;
+  background: var(--bg-recessed);
+  color: var(--text-secondary);
+  border-color: var(--border-strong);
 }
 
-.btn-sm {
-  padding: 5px 10px;
-  font-size: 0.78rem;
+.btn-ghost:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--bg-elevated);
+}
+
+/* DTMF Hardware Keys */
+.dtmf-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
 }
 
 .btn-dtmf {
-  display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  padding: 10px 6px;
+  align-items: flex-start;
+  padding: 9px 11px;
+  gap: 3px;
+  background: var(--bg-recessed);
+  border-color: var(--border-strong);
 }
 
+/* Telemetry #3: DTMF keycap digits in JetBrains Mono */
+.btn-dtmf .dtmf-key,
 .btn-dtmf strong {
-  font-size: 1.1rem;
-  color: var(--ice);
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1;
 }
 
 .btn-dtmf span {
-  font-size: 0.73rem;
-  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
 }
 
+.btn-dtmf:hover:not(:disabled) {
+  border-color: var(--ice);
+  background: #0d1622;
+}
+
+/* Signature Mid-Call Freeze Button — Space Grotesk label + JetBrains Mono keycap */
 .tactical-actions {
   display: flex;
   flex-direction: column;
@@ -507,11 +1114,48 @@ body {
 
 .btn-freeze {
   width: 100%;
-  padding: 12px;
-  font-size: 0.9rem;
-  background: linear-gradient(90deg, #0284c7, #0ea5e9);
-  border-color: #38bdf8;
-  color: #031524;
+  padding: 11px 14px;
+  background: var(--ice-surface);
+  border: 1px solid var(--ice-border);
+  color: var(--ice-bright);
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.015em;
+}
+
+.btn-freeze:hover:not(:disabled) {
+  background: #0b2436;
+  border-color: var(--ice);
+  color: #ffffff;
+}
+
+body[data-phase="frozen_coach"] .btn-freeze {
+  background: var(--ice);
+  color: #04131d;
+  border-color: var(--ice-bright);
+}
+
+body[data-phase="frozen_coach"] .btn-freeze .freeze-keycap {
+  background: #04131d;
+  color: var(--ice-bright);
+  border-color: #04131d;
+}
+
+/* Telemetry #3: Freeze keycap in JetBrains Mono */
+.freeze-keycap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid var(--ice);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ice-bright);
 }
 
 .tactical-subrow {
@@ -521,17 +1165,28 @@ body {
 }
 
 .btn-warn {
-  background: rgba(245, 158, 11, 0.18);
-  border-color: rgba(245, 158, 11, 0.5);
-  color: #fde68a;
+  background: #1a120c;
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fcd34d;
+}
+
+.btn-warn:hover:not(:disabled) {
+  background: #24190e;
+  border-color: var(--live-amber);
 }
 
 .btn-success {
-  background: rgba(34, 197, 94, 0.16);
-  border-color: rgba(34, 197, 94, 0.5);
-  color: #bbf7d0;
+  background: var(--emerald-surface);
+  border-color: rgba(16, 185, 129, 0.45);
+  color: var(--emerald-bright);
 }
 
+.btn-success:hover:not(:disabled) {
+  background: #0d251d;
+  border-color: var(--emerald);
+}
+
+/* Prompt Input */
 .prompt-form {
   display: flex;
   gap: 8px;
@@ -539,62 +1194,87 @@ body {
 
 .prompt-form input {
   flex: 1;
-  background: #0b1220;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 9px 11px;
+  min-width: 0;
+  padding: 9px 12px;
+  border-radius: var(--radius-ctrl);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-recessed);
   color: var(--text);
-  font-size: 0.86rem;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  outline: none;
+  transition: border-color 160ms ease;
+}
+
+.prompt-form input::placeholder {
+  color: var(--text-muted);
 }
 
 .prompt-form input:focus {
-  outline: 2px solid var(--ice);
-  border-color: transparent;
+  border-color: var(--ice);
 }
 
+.prompt-form input:disabled {
+  opacity: 0.45;
+}
+
+/* Quick Move Chips */
 .quick-lines {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: 6px;
-  margin-top: 8px;
+  flex-wrap: wrap;
 }
 
 .quick-label {
-  font-size: 0.74rem;
-  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-right: 2px;
 }
 
 .chip-btn {
-  font-size: 0.73rem;
-  padding: 4px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: #0f172a;
-  color: #cbd5e1;
+  padding: 5px 10px;
+  border-radius: var(--radius-chip);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-recessed);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
+  transition: border-color 160ms ease, color 160ms ease, background-color 160ms ease;
+}
+
+.chip-btn:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--ice);
+  background: var(--bg-elevated);
 }
 
 .chip-btn:disabled {
-  opacity: 0.4;
+  opacity: 0.42;
   cursor: not-allowed;
 }
 
+/* Telemetry #4: Raw Stream Monitor in JetBrains Mono */
 .sim-stream-box {
-  background: #060a12;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 10px;
-  min-height: 76px;
-  max-height: 115px;
-  overflow-y: auto;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.78rem;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
   color: #93c5fd;
+  background: #06080d;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-ctrl);
+  padding: 10px 12px;
+  height: 92px;
+  overflow-y: auto;
   white-space: pre-wrap;
+  word-break: break-word;
 }
 
-/* Sessions table */
+/* Past Sessions & Scorecards Ledger — Inter + Space Grotesk numbers */
 .table-wrap {
   overflow-x: auto;
 }
@@ -602,40 +1282,80 @@ body {
 .sessions-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.83rem;
-}
-
-.sessions-table th,
-.sessions-table td {
-  text-align: left;
-  padding: 10px 8px;
-  border-bottom: 1px solid var(--border);
+  font-family: var(--font-sans);
+  font-size: 13px;
 }
 
 .sessions-table th {
-  font-size: 0.73rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--muted);
+  text-align: left;
+  padding: 9px 12px;
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border-strong);
+  background: var(--bg-recessed);
+  white-space: nowrap;
+}
+
+.sessions-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  vertical-align: middle;
+  font-variant-numeric: tabular-nums;
+}
+
+.sessions-table tbody tr:hover td {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+/* Telemetry #2: CallSid code pill in JetBrains Mono */
+.sessions-table td code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--bg-recessed);
+  border: 1px solid var(--border);
+  color: var(--ice-bright);
 }
 
 .empty-cell {
-  text-align: center !important;
-  color: var(--muted);
-  padding: 20px !important;
+  text-align: center;
+  color: var(--text-muted);
+  padding: 22px 12px;
 }
 
-@media (max-width: 1024px) {
+/* Responsive Breakpoints */
+@media (max-width: 1180px) {
   .metrics-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .workspace-grid {
     grid-template-columns: 1fr;
   }
+  .transcript-card {
+    min-height: 400px;
+  }
 }
 
-@media (max-width: 600px) {
+@media (max-width: 720px) {
+  .topbar {
+    padding: 12px 16px;
+  }
+  .layout {
+    padding: 14px 16px 28px;
+  }
+  .dial-patch {
+    width: 100%;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
   .metrics-grid {
+    grid-template-columns: 1fr;
+  }
+  .dtmf-grid {
     grid-template-columns: 1fr;
   }
 }

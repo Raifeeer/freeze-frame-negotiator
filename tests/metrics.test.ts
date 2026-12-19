@@ -63,7 +63,7 @@ describe("Negotiation metrics & savings engine", () => {
 
     const scorecard = buildScorecard("CA-TEST", "cancel", afterWin);
     expect(scorecard.estimatedAnnualSavingsUsd).toBe(1968);
-    expect(scorecard.summaryText).toContain("1,968 dollars per year");
+    expect(scorecard.summaryText).toContain("one thousand nine hundred sixty-eight dollars per year");
     expect(scorecard.summaryText).toContain("Hostile Retention Cancellation");
   });
 });

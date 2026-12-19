@@ -152,7 +152,7 @@ describe("Freeze-Frame Negotiator HTTP + ConversationRelay WebSocket integration
       })
     );
     const reply = await replyPromise;
-    expect(reply.fullText).toContain("2,200");
+    expect(reply.fullText).toContain("two thousand two hundred dollars");
     expect(reply.fullText.toLowerCase()).toContain("waive");
 
     // 7. Press # -> Spoken Debrief & Scorecard persistence
@@ -160,7 +160,8 @@ describe("Freeze-Frame Negotiator HTTP + ConversationRelay WebSocket integration
     ws.send(JSON.stringify({ type: "dtmf", digit: "#" }));
     const debrief = await debriefPromise;
     expect(debrief.fullText).toContain("Debrief complete");
-    expect(debrief.fullText).toContain("3,200 dollars per year");
+    expect(debrief.fullText).toContain("three thousand two hundred dollars per year");
+    expect(debrief.fullText).not.toMatch(/\d,\d{3}/);
 
     // Verify REST API persistence
     const sessionsRes = await fetch(`http://127.0.0.1:${port}/api/sessions/CA-FLOW-001`);

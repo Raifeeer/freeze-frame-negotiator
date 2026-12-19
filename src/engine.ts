@@ -11,6 +11,7 @@ import {
   updateMetricsForInterrupt,
   updateMetricsForOpponentTurn,
 } from "./metrics.js";
+import { normalizeForSpeech } from "./speech.js";
 import { matchScenarioByDigit, matchScenarioBySpeech, SCENARIOS } from "./scenarios.js";
 import {
   CallPhase,
@@ -33,6 +34,15 @@ export class CallSessionController {
   private session: SessionRecord | null = null;
   private activeAbortController: AbortController | null = null;
   private processingQueue: Promise<void> = Promise.resolve();
+  /** Bumped on every abort so stale streamed replies can never emit tokens afterwards. */
+  private streamEpoch = 0;
+  /** Timestamp of the last unfreeze, used to swallow a duplicate 0 / voice "unfreeze" in the same gesture. */
+  private lastUnfreezeAt = 0;
+  private speechBuffer = "";
+
+  private static readonly UNFREEZE_INTENT =
+    /\b(unfreeze|un-freeze|resume|back in|go back|continue|send(?:ing)? (?:a )?zero|press(?:ing)? (?:a )?zero)\b/i;
+  private static readonly DUPLICATE_GESTURE_MS = 2500;
 
   constructor(
     private readonly ws: WebSocket,
@@ -163,10 +173,18 @@ export class CallSessionController {
     }
 
     if (clean === "0") {
-      if (session.phase === "negotiating") {
-        await this.enterFreezeFrameCoach();
-      } else if (session.phase === "frozen_coach") {
+      if (session.phase === "frozen_coach") {
+        // Abort any Coach answer in flight so nothing stale can be spoken after unfreezing.
+        this.abortActiveStream();
+        this.speechBuffer = "";
         await this.exitFreezeFrameCoach();
+      } else if (session.phase === "negotiating") {
+        if (Date.now() - this.lastUnfreezeAt < CallSessionController.DUPLICATE_GESTURE_MS) {
+          // Same gesture as a voice "unfreeze" that already unfroze the scene
+          // (caller said "sending zero to unfreeze" and pressed 0): do not re-freeze.
+          return;
+        }
+        await this.enterFreezeFrameCoach();
       }
       return;
     }
@@ -224,8 +242,10 @@ export class CallSessionController {
 
     if (session.phase === "frozen_coach") {
       await this.recordTurn("caller", text);
-      // Caller can say "unfreeze" or "resume" by voice as well as pressing 0
-      if (/\b(unfreeze|resume|back in|continue)\b/i.test(text)) {
+      // Caller can say "unfreeze", "resume", "sending zero"... by voice as well as pressing 0
+      if (CallSessionController.UNFREEZE_INTENT.test(text)) {
+        this.abortActiveStream();
+        this.speechBuffer = "";
         await this.exitFreezeFrameCoach();
         return;
       }
@@ -234,6 +254,15 @@ export class CallSessionController {
     }
 
     // Active negotiation turn
+    if (
+      CallSessionController.UNFREEZE_INTENT.test(text) &&
+      Date.now() - this.lastUnfreezeAt < CallSessionController.DUPLICATE_GESTURE_MS
+    ) {
+      // Voice phrase (e.g. "sending zero to unfreeze") transcribed right after the DTMF 0
+      // already unfroze the scene: record it, but do not hand it to the opponent as a move.
+      await this.recordTurn("caller", text);
+      return;
+    }
     session.metrics = updateMetricsForCallerTurn(session.metrics, text);
     await this.recordTurn("caller", text);
 
@@ -294,10 +323,11 @@ export class CallSessionController {
   private async exitFreezeFrameCoach(): Promise<void> {
     const session = this.ensureSession();
     await this.setPhase("negotiating");
+    this.lastUnfreezeAt = Date.now();
 
     // Switch ConversationRelay TTS back to Opponent voice (en-US)
     this.send({ type: "language", ttsLanguage: "en-US" });
-    const cue = "Unfreezing. Back in the room—go ahead with your move.";
+    const cue = "Unfreezing. Back in the room, go ahead with your move.";
     this.sendSpokenText(cue);
     await this.recordTurn("system", cue);
   }
@@ -329,6 +359,7 @@ export class CallSessionController {
 
     const controller = new AbortController();
     this.activeAbortController = controller;
+    const epoch = this.streamEpoch;
     const interruptedContext = session.lastInterruptedUtterance;
     session.lastInterruptedUtterance = null;
 
@@ -345,11 +376,13 @@ export class CallSessionController {
           metrics: session.metrics,
         },
         (token) => {
+          if (controller.signal.aborted || epoch !== this.streamEpoch) return;
           this.send({ type: "text", token, last: false });
         },
         controller.signal
       );
 
+      if (controller.signal.aborted || epoch !== this.streamEpoch) return;
       this.send({ type: "text", token: "", last: true });
     } catch (err) {
       if ((err as { name?: string })?.name === "AbortError") {
@@ -387,6 +420,7 @@ export class CallSessionController {
 
     const controller = new AbortController();
     this.activeAbortController = controller;
+    const epoch = this.streamEpoch;
 
     let fullReply = "";
     try {
@@ -400,10 +434,16 @@ export class CallSessionController {
           metrics: session.metrics,
         },
         (token) => {
+          if (!this.isCoachStreamLive(controller, epoch)) return;
           this.send({ type: "text", token, last: false });
         },
         controller.signal
       );
+
+      if (!this.isCoachStreamLive(controller, epoch)) {
+        // Unfrozen (or otherwise superseded) while the Coach was answering: drop the stale reply.
+        return;
+      }
 
       const suffix = " Press 0 whenever you are ready to unfreeze.";
       this.send({ type: "text", token: suffix, last: true });
@@ -412,6 +452,7 @@ export class CallSessionController {
       if ((err as { name?: string })?.name === "AbortError") {
         return;
       }
+      if (!this.isCoachStreamLive(controller, epoch)) return;
       const fallback = `${prefix}Hold your ground, restate your target number calmly, and press 0 to unfreeze.`;
       fullReply = fallback;
       this.sendSpokenText(fallback);
@@ -427,10 +468,22 @@ export class CallSessionController {
   }
 
   private abortActiveStream(): void {
+    this.streamEpoch += 1;
+    this.speechBuffer = "";
     if (this.activeAbortController) {
       this.activeAbortController.abort();
       this.activeAbortController = null;
     }
+  }
+
+  /** True when `controller` is still the live stream and the scene is still frozen for the Coach. */
+  private isCoachStreamLive(controller: AbortController, epoch: number): boolean {
+    return (
+      !controller.signal.aborted &&
+      epoch === this.streamEpoch &&
+      this.activeAbortController === controller &&
+      this.session?.phase === "frozen_coach"
+    );
   }
 
   private async setPhase(phase: CallPhase): Promise<void> {
@@ -479,9 +532,33 @@ export class CallSessionController {
   }
 
   private send(message: TwilioOutboundMessage): void {
-    if (this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify(message));
+    if (this.ws.readyState !== WebSocket.OPEN) return;
+    if (message.type === "text") {
+      // Buffer spoken text so numbers split across streamed tokens ("3," + "200") are
+      // normalized as a whole into spoken English before reaching ElevenLabs TTS.
+      this.speechBuffer += message.token || "";
+      if (!message.last) {
+        const cut = this.safeFlushIndex(this.speechBuffer);
+        if (cut > 0) {
+          const emit = this.speechBuffer.slice(0, cut);
+          this.speechBuffer = this.speechBuffer.slice(cut);
+          this.ws.send(JSON.stringify({ ...message, token: normalizeForSpeech(emit), last: false }));
+        }
+        return;
+      }
+      const emit = this.speechBuffer;
+      this.speechBuffer = "";
+      this.ws.send(JSON.stringify({ ...message, token: normalizeForSpeech(emit), last: true }));
+      return;
     }
+    this.ws.send(JSON.stringify(message));
+  }
+
+  /** Index up to which buffered text can be flushed without splitting a number/amount. */
+  private safeFlushIndex(buffer: string): number {
+    // Hold back a trailing fragment that could still grow into a number, amount or "dollars".
+    const m = /(?:\$?\d[\d,.]*\s*(?:d(?:o(?:l(?:l(?:a(?:r(?:s)?)?)?)?)?)?)?|\$|\b[dD])$/.exec(buffer);
+    return m ? m.index : buffer.length;
   }
 
   private ensureSession(): SessionRecord {

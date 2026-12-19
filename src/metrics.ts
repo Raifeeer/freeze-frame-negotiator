@@ -1,5 +1,6 @@
 import { SCENARIOS } from "./scenarios.js";
 import { Concession, NegotiationMetrics, ScenarioId, Scorecard } from "./types.js";
+import { numberToWords } from "./speech.js";
 
 export function createInitialMetrics(): NegotiationMetrics {
   return {
@@ -212,7 +213,8 @@ export function buildScorecard(
   }
 
   const concessionCount = metrics.concessionsWon.length;
-  const savingsFormatted = savings.toLocaleString("en-US");
+  // Spoken words so TTS never reads "3,200" as "three two hundred".
+  const savingsFormatted = numberToWords(savings);
   const summaryText =
     `Debrief complete for ${scenarioTitle}. ` +
     `Your final leverage score is ${metrics.leverageScore} out of 100. ` +

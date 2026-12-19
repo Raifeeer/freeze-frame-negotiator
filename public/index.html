@@ -3,18 +3,43 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Freeze-Frame Negotiator — Live Voice AI Console</title>
+    <title>Freeze-Frame Negotiator — Live Voice AI Control Room</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
     <link rel="stylesheet" href="/styles.css" />
   </head>
-  <body>
+  <body data-phase="standby">
+    <div class="phase-rail" aria-hidden="true"></div>
+
     <header class="topbar">
       <div class="brand">
-        <span class="brand-mark">FF</span>
-        <div>
-          <h1>Freeze-Frame Negotiator</h1>
-          <p class="subtitle">Twilio ConversationRelay &middot; Track 1 Voice AI Agent</p>
+        <img src="/favicon.svg" alt="Freeze-Frame Negotiator mark" class="brand-emblem" width="38" height="38" />
+        <div class="brand-copy">
+          <h1>FREEZE-FRAME <span class="brand-accent">NEGOTIATOR</span></h1>
+          <p class="subtitle">TWILIO CONVERSATIONRELAY &middot; TRACK 1 VOICE AI</p>
         </div>
       </div>
+
+      <div class="dial-patch" aria-label="Dialable live negotiation line">
+        <div class="dial-patch-meta">
+          <span class="dial-kicker">LIVE VOICE LINE</span>
+          <a href="tel:+12692413421" class="dial-number" id="dialNumberLink">+1 (269) 241-3421</a>
+        </div>
+        <div class="dial-patch-actions">
+          <button type="button" id="btnCopyPhone" class="btn-copy-phone" data-phone="+1 (269) 241-3421" title="Copy phone number">
+            Copy
+          </button>
+          <span class="freeze-cue" title="Press 0 on your keypad during any live call to freeze the opponent and summon your Tactical Coach">
+            Press <kbd>0</kbd> to Freeze
+          </span>
+        </div>
+      </div>
+
       <div class="topbar-status">
         <span id="healthBadge" class="pill pill-muted">Connecting...</span>
         <span id="modeBadge" class="pill pill-muted">LLM: --</span>
@@ -26,11 +51,20 @@
       <!-- Live State Banner -->
       <section id="stateBanner" class="state-banner state-standby" aria-live="polite">
         <div class="banner-left">
-          <span id="bannerDot" class="pulse-dot"></span>
-          <div>
+          <div class="banner-signal">
+            <span id="bannerDot" class="pulse-dot"></span>
+            <div class="vu-meter" aria-hidden="true">
+              <span class="vu-bar"></span>
+              <span class="vu-bar"></span>
+              <span class="vu-bar"></span>
+              <span class="vu-bar"></span>
+              <span class="vu-bar"></span>
+            </div>
+          </div>
+          <div class="banner-copy">
             <div id="bannerTitle" class="banner-title">STANDBY — READY FOR INCOMING CALL</div>
             <div id="bannerSub" class="banner-sub">
-              Dial your Twilio number or launch the Interactive ConversationRelay Simulator below.
+              Dial +1 (269) 241-3421 or launch the Interactive ConversationRelay Simulator below.
             </div>
           </div>
         </div>
@@ -40,22 +74,33 @@
         </div>
       </section>
 
-      <!-- Metrics Row -->
+      <!-- Precision Telemetry Row -->
       <section class="metrics-grid">
-        <div class="card metric-card">
-          <div class="metric-label">Live Leverage Score</div>
+        <div class="card metric-card metric-leverage">
+          <div class="metric-head">
+            <span class="metric-label">Live Leverage Meter</span>
+            <span class="metric-scale-tag">0–100</span>
+          </div>
           <div class="metric-value-row">
             <span id="leverageVal" class="metric-big">45</span>
             <span class="metric-unit">/ 100</span>
           </div>
-          <div class="gauge-track">
-            <div id="leverageBar" class="gauge-fill" style="width: 45%"></div>
+          <div class="gauge-wrap">
+            <div class="gauge-track">
+              <div id="leverageBar" class="gauge-fill" data-zone="mid" style="width: 45%"></div>
+            </div>
+            <div class="gauge-ticks" aria-hidden="true">
+              <span>0</span><span>25</span><span>50</span><span>75</span><span>100</span>
+            </div>
           </div>
           <div id="lastTactic" class="metric-hint">Waiting for opening move...</div>
         </div>
 
-        <div class="card metric-card">
-          <div class="metric-label">Estimated Annual Savings</div>
+        <div class="card metric-card metric-savings">
+          <div class="metric-head">
+            <span class="metric-label">Estimated Annual Savings</span>
+            <span class="metric-scale-tag">USD</span>
+          </div>
           <div class="metric-value-row">
             <span id="savingsVal" class="metric-big savings-green">$0</span>
             <span class="metric-unit">/ yr</span>
@@ -63,38 +108,51 @@
           <div id="concessionsCount" class="metric-hint">0 concessions captured</div>
         </div>
 
-        <div class="card metric-card">
-          <div class="metric-label">Tactical Telemetry</div>
+        <div class="card metric-card metric-telemetry">
+          <div class="metric-head">
+            <span class="metric-label">Tactical Telemetry</span>
+            <span class="metric-scale-tag">LIVE</span>
+          </div>
           <div class="telemetry-row">
-            <div>
-              <div id="freezeCountVal" class="telemetry-num">0</div>
-              <div class="telemetry-label">Freeze-Frames (0)</div>
+            <div class="telemetry-cell">
+              <div id="freezeCountVal" class="telemetry-num telemetry-ice">0</div>
+              <div class="telemetry-label">Freezes (0)</div>
             </div>
-            <div>
-              <div id="interruptCountVal" class="telemetry-num">0</div>
+            <div class="telemetry-cell">
+              <div id="interruptCountVal" class="telemetry-num telemetry-live">0</div>
               <div class="telemetry-label">Interrupts</div>
             </div>
-            <div>
+            <div class="telemetry-cell">
               <div id="turnsCountVal" class="telemetry-num">0</div>
               <div class="telemetry-label">Caller Turns</div>
             </div>
           </div>
         </div>
 
-        <div class="card metric-card">
-          <div class="metric-label">Concessions Won</div>
+        <div class="card metric-card metric-concessions">
+          <div class="metric-head">
+            <span class="metric-label">Concessions Won</span>
+            <span class="metric-scale-tag">LEDGER</span>
+          </div>
           <ul id="concessionsList" class="concessions-list">
             <li class="empty-item">Press 0 mid-call to summon Tactical Coach and win concessions.</li>
           </ul>
         </div>
       </section>
 
-      <!-- Main Split: Live Transcript + Interactive Simulator -->
+      <!-- Main Split: Live Transcript + Hardware Simulator Deck -->
       <section class="workspace-grid">
         <!-- Live Transcript -->
         <div class="card transcript-card">
           <div class="card-header">
-            <h2>Live Dual-Speaker Transcript</h2>
+            <div class="card-title-group">
+              <h2>Live Dual-Speaker Transcript</h2>
+              <div class="speaker-legend" aria-hidden="true">
+                <span class="legend-item legend-caller"><i></i>Caller</span>
+                <span class="legend-item legend-opponent"><i></i>Opponent</span>
+                <span class="legend-item legend-coach"><i></i>Tactical Coach</span>
+              </div>
+            </div>
             <span id="scenarioTag" class="pill pill-muted">No scenario selected</span>
           </div>
           <div id="transcriptFeed" class="transcript-feed">
@@ -107,11 +165,13 @@
         <!-- Built-in ConversationRelay Simulator -->
         <div class="card simulator-card">
           <div class="card-header">
-            <h2>Interactive ConversationRelay Simulator</h2>
+            <div class="card-title-group">
+              <h2>ConversationRelay Simulator</h2>
+            </div>
             <span id="simStatus" class="pill pill-muted">Disconnected</span>
           </div>
           <p class="sim-desc">
-            Connects directly to <code>/ws</code> using the real Twilio ConversationRelay JSON protocol
+            Direct <code>/ws</code> test deck using the real Twilio ConversationRelay protocol
             (<code>setup</code>, <code>dtmf</code>, <code>prompt</code>, <code>interrupt</code>).
           </p>
 
@@ -120,34 +180,35 @@
             <button id="btnHangUp" class="btn btn-ghost" disabled>Hang Up</button>
           </div>
 
-          <div class="sim-section-label">1. Select Scenario (DTMF Keypad)</div>
+          <div class="sim-section-label">01 &middot; Select Scenario (DTMF Keypad)</div>
           <div class="dtmf-grid">
             <button class="btn btn-dtmf" data-digit="1" disabled>
-              <strong>1</strong>
+              <strong class="dtmf-key">1</strong>
               <span>Rent Reduction</span>
             </button>
             <button class="btn btn-dtmf" data-digit="2" disabled>
-              <strong>2</strong>
+              <strong class="dtmf-key">2</strong>
               <span>Salary Raise</span>
             </button>
             <button class="btn btn-dtmf" data-digit="3" disabled>
-              <strong>3</strong>
+              <strong class="dtmf-key">3</strong>
               <span>Hostile Cancel</span>
             </button>
           </div>
 
-          <div class="sim-section-label">2. Signature Mid-Call Controls</div>
+          <div class="sim-section-label">02 &middot; Signature Mid-Call Controls</div>
           <div class="tactical-actions">
             <button id="btnFreeze" class="btn btn-freeze" disabled>
-              ❄️ Press 0 — FREEZE / UNFREEZE COACH
+              <span class="freeze-keycap">0</span>
+              <span class="freeze-btn-label">FREEZE / UNFREEZE TACTICAL COACH</span>
             </button>
             <div class="tactical-subrow">
-              <button id="btnInterrupt" class="btn btn-warn" disabled>⚡ Interrupt Opponent</button>
+              <button id="btnInterrupt" class="btn btn-warn" disabled>Interrupt Opponent</button>
               <button id="btnDebrief" class="btn btn-success" disabled># Spoken Debrief</button>
             </div>
           </div>
 
-          <div class="sim-section-label">3. Speak / Send Caller Utterance</div>
+          <div class="sim-section-label">03 &middot; Speak / Send Caller Utterance</div>
           <form id="promptForm" class="prompt-form">
             <input
               id="promptInput"
@@ -160,7 +221,7 @@
           </form>
 
           <div class="quick-lines">
-            <span class="quick-label">Quick moves:</span>
+            <span class="quick-label">Quick moves</span>
             <button class="chip-btn" data-line="Comparable two-bedrooms on this block are 2,150 dollars, and one month of vacancy costs you 2,200. Hold my rent flat at 2,200 for an 18-month lease." disabled>
               Rent Anchor
             </button>

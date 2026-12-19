@@ -59,7 +59,9 @@
   }
 
   function updatePhaseBanner(phase, scenarioId, callSid) {
-    els.stateBanner.className = "state-banner state-" + (phase || "standby");
+    const resolvedPhase = phase || "standby";
+    document.body.dataset.phase = resolvedPhase;
+    els.stateBanner.className = "state-banner state-" + resolvedPhase;
     if (callSid) {
       els.callSidTag.textContent = "CallSid: " + callSid;
     }
@@ -72,24 +74,24 @@
     els.scenarioTag.textContent = scenarioId ? scenarioNames[scenarioId] || scenarioId : "No scenario selected";
 
     if (phase === "negotiating") {
-      els.bannerTitle.textContent = "🔴 LIVE NEGOTIATION";
+      els.bannerTitle.textContent = "LIVE CALL — NEGOTIATION ACTIVE";
       els.bannerSub.textContent = "Opponent is live. Press 0 at any moment to freeze the room and summon your Tactical Coach.";
       els.voiceTag.textContent = "TTS Voice: Opponent (en-US)";
     } else if (phase === "frozen_coach") {
-      els.bannerTitle.textContent = "❄️ FROZEN — TACTICAL COACH";
+      els.bannerTitle.textContent = "FROZEN — TACTICAL COACH";
       els.bannerSub.textContent = "Opponent is frozen in place. Coach is whispering your counter-move. Press 0 to resume.";
       els.voiceTag.textContent = "TTS Voice: Tactical Coach (en-GB)";
     } else if (phase === "debrief") {
-      els.bannerTitle.textContent = "🏁 DEBRIEF — SCORECARD SAVED";
+      els.bannerTitle.textContent = "DEBRIEF — SCORECARD SAVED";
       els.bannerSub.textContent = "Negotiation complete. Review concessions won and estimated annual savings.";
       els.voiceTag.textContent = "TTS Voice: Tactical Coach (en-GB)";
     } else if (phase === "onboarding") {
-      els.bannerTitle.textContent = "📞 CALL CONNECTED — SELECT SCENARIO";
+      els.bannerTitle.textContent = "CALL CONNECTED — SELECT SCENARIO";
       els.bannerSub.textContent = "Press 1 (Rent), 2 (Salary), or 3 (Cancel), or speak your choice.";
       els.voiceTag.textContent = "TTS Voice: System (en-US)";
     } else {
       els.bannerTitle.textContent = "STANDBY — READY FOR INCOMING CALL";
-      els.bannerSub.textContent = "Dial your Twilio number or launch the Interactive ConversationRelay Simulator below.";
+      els.bannerSub.textContent = "Dial +1 (269) 241-3421 or launch the Interactive ConversationRelay Simulator below.";
       els.voiceTag.textContent = "TTS Voice: Opponent (en-US)";
       els.callSidTag.textContent = "No active CallSid";
     }
@@ -97,8 +99,10 @@
 
   function updateMetrics(metrics) {
     if (!metrics) return;
-    els.leverageVal.textContent = String(metrics.leverageScore ?? 45);
-    els.leverageBar.style.width = Math.max(0, Math.min(100, metrics.leverageScore ?? 45)) + "%";
+    const score = Math.max(0, Math.min(100, Number(metrics.leverageScore ?? 45)));
+    els.leverageVal.textContent = String(score);
+    els.leverageBar.style.width = score + "%";
+    els.leverageBar.dataset.zone = score >= 70 ? "high" : score >= 40 ? "mid" : "low";
     els.lastTactic.textContent = metrics.lastTacticDetected || "In progress...";
     els.savingsVal.textContent = formatUsd(metrics.estimatedAnnualSavingsUsd || 0);
 
@@ -138,11 +142,11 @@
     div.className = "turn-bubble turn-" + turn.speaker;
     const speakerLabel =
       turn.speaker === "coach"
-        ? "❄️ TACTICAL COACH"
+        ? "TACTICAL COACH"
         : turn.speaker === "opponent"
-          ? "🔴 OPPONENT"
+          ? "OPPONENT"
           : turn.speaker === "caller"
-            ? "🎙️ CALLER"
+            ? "CALLER"
             : "SYSTEM";
     const interruptedTag = turn.interrupted ? " · INTERRUPTED" : "";
 
@@ -383,6 +387,24 @@
   });
 
   els.btnRefreshSessions.addEventListener("click", refreshSessions);
+
+  const btnCopyPhone = document.getElementById("btnCopyPhone");
+  if (btnCopyPhone) {
+    btnCopyPhone.addEventListener("click", async () => {
+      const num = btnCopyPhone.dataset.phone || "+1 (269) 241-3421";
+      try {
+        await navigator.clipboard.writeText(num);
+        btnCopyPhone.textContent = "Copied";
+        btnCopyPhone.classList.add("copied");
+        setTimeout(() => {
+          btnCopyPhone.textContent = "Copy";
+          btnCopyPhone.classList.remove("copied");
+        }, 1600);
+      } catch {
+        // Clipboard unavailable in insecure context
+      }
+    });
+  }
 
   // Boot
   refreshHealth();

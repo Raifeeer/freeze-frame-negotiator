@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="Freeze-Frame Negotiator">
+  <rect x="1" y="1" width="30" height="30" rx="7" fill="#0B0F17" stroke="#263449" stroke-width="1.5"/>
+  <!-- Live acoustic voice pulses (warm vermilion) -->
+  <rect x="5" y="13" width="2.5" height="6" rx="1.25" fill="#FF5A36"/>
+  <rect x="24.5" y="13" width="2.5" height="6" rx="1.25" fill="#FF5A36"/>
+  <!-- Freeze-Frame tactical pause bars (ice-cyan) -->
+  <rect x="9.5" y="7.5" width="3" height="17" rx="1" fill="#38BDF8"/>
+  <rect x="19.5" y="7.5" width="3" height="17" rx="1" fill="#38BDF8"/>
+  <!-- Crystalline freeze-frame diamond core -->
+  <polygon points="16,9 18.8,16 16,23 13.2,16" fill="#E0F2FE"/>
+  <polygon points="16,11.5 17.6,16 16,20.5 14.4,16" fill="#38BDF8"/>
+</svg>
