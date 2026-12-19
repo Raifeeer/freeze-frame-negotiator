@@ -223,7 +223,11 @@
           updatePhaseBanner(latest.phase, latest.scenarioId, latest.callSid);
           updateMetrics(latest.metrics);
           clearTranscript();
-          (latest.turns || []).forEach(appendTurn);
+          appendTurn({
+            speaker: "system",
+            phase: latest.phase,
+            text: "Active session mirrored (" + latest.fromNumber + " · " + (latest.turnCount || 0) + " turns).",
+          });
         }
         return;
       }
@@ -245,9 +249,14 @@
         return;
       }
 
-      if (msg.type === "turn") {
+      if (msg.type === "activity") {
         activeCallSid = msg.callSid;
-        appendTurn(msg.turn);
+        appendTurn({
+          speaker: msg.speaker,
+          phase: msg.phase,
+          interrupted: msg.interrupted,
+          text: msg.summary,
+        });
         updateMetrics(msg.metrics);
         return;
       }
@@ -257,7 +266,7 @@
         appendTurn({
           speaker: "system",
           phase: "negotiating",
-          text: '⚡ Caller interrupted opponent mid-sentence: "' + msg.utteranceUntilInterrupt + '"',
+          text: "⚡ Caller interrupted opponent mid-sentence (barge-in)",
         });
         return;
       }
@@ -293,30 +302,28 @@
     dtmfButtons.forEach((b) => (b.disabled = !connected));
     quickButtons.forEach((b) => (b.disabled = !connected));
 
-    els.simStatus.textContent = connected ? "Connected (/ws)" : "Disconnected";
+    els.simStatus.textContent = connected ? "Connected (/sim-ws)" : "Disconnected";
     els.simStatus.className = connected ? "pill pill-ok" : "pill pill-muted";
   }
 
   function startSimulatedCall() {
     if (simWs && simWs.readyState === WebSocket.OPEN) return;
 
-    simWs = new WebSocket(wsUrlFor("/ws"));
+    simWs = new WebSocket(wsUrlFor("/sim-ws"));
     simTokenBuffer = "";
-    els.simStreamBox.textContent = "Connecting to /ws...";
+    els.simStreamBox.textContent = "Connecting to /sim-ws (Deterministic Demo Mode)...";
 
     simWs.onopen = () => {
       setSimulatorConnected(true);
-      const callSid = "SIM-" + Math.random().toString(36).slice(2, 10).toUpperCase();
       simWs.send(
         JSON.stringify({
           type: "setup",
-          callSid,
           sessionId: "WEB-" + Date.now(),
           from: "Browser Simulator",
           to: "Freeze-Frame Negotiator",
         })
       );
-      els.simStreamBox.textContent = "[setup] CallSid " + callSid + " ready. Press 1, 2, or 3 to begin.";
+      els.simStreamBox.textContent = "[setup] Simulator session ready (deterministic demo mode). Press 1, 2, or 3 to begin.";
     };
 
     simWs.onmessage = (event) => {

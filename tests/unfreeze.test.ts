@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import { loadConfig } from "../src/config.js";
 import { LlmClient, LlmStreamRequest } from "../src/llm.js";
+import { createWsToken } from "../src/security.js";
 import { createAppServer, ServerInstance } from "../src/server.js";
 
 function waitForOpen(ws: WebSocket): Promise<void> {
@@ -82,8 +83,9 @@ function slowCoachLlm(onCoachAbort: () => void): LlmClient {
   };
 }
 
-async function startFrozenCall(port: number, callSid: string): Promise<WebSocket> {
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+async function startFrozenCall(port: number, callSid: string, secret: string): Promise<WebSocket> {
+  const token = createWsToken(secret, callSid);
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${encodeURIComponent(token)}`);
   await waitForOpen(ws);
   ws.send(JSON.stringify({ type: "setup", callSid }));
   const opening = collectUntilLastText(ws);
@@ -116,7 +118,7 @@ describe("Clean unfreeze from frozen_coach", () => {
       llm: slowCoachLlm(() => (coachAborted = true)),
     });
     const { port } = await instance.listen(0);
-    const ws = await startFrozenCall(port, "CA-UNF-DTMF");
+    const ws = await startFrozenCall(port, "CA-UNF-DTMF", instance.wsAuthSecret);
 
     // Caller asks the Coach something; Coach starts answering slowly
     ws.send(JSON.stringify({ type: "prompt", voicePrompt: "What should I say next?" }));
@@ -141,7 +143,7 @@ describe("Clean unfreeze from frozen_coach", () => {
   it("voice 'Sending zero to unfreeze' right before DTMF 0 unfreezes once and does not re-freeze", async () => {
     instance = await createAppServer({ config: loadConfig({ LLM_MODE: "mock" }), mockDelayMs: 0 });
     const { port } = await instance.listen(0);
-    const ws = await startFrozenCall(port, "CA-UNF-VOICE");
+    const ws = await startFrozenCall(port, "CA-UNF-VOICE", instance.wsAuthSecret);
 
     const unfreeze = collectUntilLastText(ws);
     ws.send(JSON.stringify({ type: "prompt", voicePrompt: "Sending zero to unfreeze", last: true }));
@@ -160,7 +162,7 @@ describe("Clean unfreeze from frozen_coach", () => {
   it("DTMF 0 first, then the late voice phrase 'Sending zero to unfreeze', stays unfrozen", async () => {
     instance = await createAppServer({ config: loadConfig({ LLM_MODE: "mock" }), mockDelayMs: 0 });
     const { port } = await instance.listen(0);
-    const ws = await startFrozenCall(port, "CA-UNF-LATE");
+    const ws = await startFrozenCall(port, "CA-UNF-LATE", instance.wsAuthSecret);
 
     const unfreeze = collectUntilLastText(ws);
     ws.send(JSON.stringify({ type: "dtmf", digit: "0" }));
@@ -177,7 +179,7 @@ describe("Clean unfreeze from frozen_coach", () => {
   it("voice-only 'unfreeze' works, and a deliberate later 0 still freezes again", async () => {
     instance = await createAppServer({ config: loadConfig({ LLM_MODE: "mock" }), mockDelayMs: 0 });
     const { port } = await instance.listen(0);
-    const ws = await startFrozenCall(port, "CA-UNF-ONLY");
+    const ws = await startFrozenCall(port, "CA-UNF-ONLY", instance.wsAuthSecret);
 
     // A normal Coach question must still get a Coach answer
     const q = collectUntilLastText(ws);

@@ -11,12 +11,19 @@ import {
   updateMetricsForInterrupt,
   updateMetricsForOpponentTurn,
 } from "./metrics.js";
-import { normalizeForSpeech } from "./speech.js";
 import { matchScenarioByDigit, matchScenarioBySpeech, SCENARIOS } from "./scenarios.js";
+import {
+  maskCallSid,
+  maskPhoneNumber,
+  sanitizeScorecard,
+  toPublicSessionSummary,
+} from "./security.js";
+import { normalizeForSpeech } from "./speech.js";
 import {
   CallPhase,
   ScenarioDefinition,
   SessionRecord,
+  SessionSource,
   SpeakerRole,
   TurnRecord,
   TwilioInboundMessage,
@@ -27,7 +34,32 @@ export interface CallEngineDeps {
   llm: LlmClient;
   repo: SessionRepository;
   dashboard: DashboardHub;
+  source?: SessionSource;
+  expectedCallSid?: string | null;
+  maxTurns?: number;
+  maxCallDurationMs?: number;
+  maxUtteranceChars?: number;
   onSessionChange?: () => void;
+}
+
+const QUESTION_PREFIX =
+  /^(?:should|can|could|would|do|does|did|will|is|are|what|how|why|when|where)/i;
+
+const EXPLICIT_UNFREEZE_COMMAND =
+  /^(?:(?:okay|ok|alright|got it|thanks|thank you|yes|yeah|sure|please)[\s,.!-]*)?(?:resume(?:\s+(?:the\s+)?(?:call|negotiation|scene))?|put me back in|bring (?:marcus|claire|derek|them|him|her|the opponent) back|go back(?:\s+in|\s+to the (?:call|negotiation|room))?|back in(?: the room)?|i'?m ready|ready to (?:go back|unfreeze|negotiate))[\s,.!]*$/i;
+
+/**
+ * Returns true only for explicit voice unfreeze commands, never for questions asked to the Coach
+ * such as "Should I continue pushing?" or "Can I resume talking about comps?".
+ */
+export function isExplicitUnfreezeCommand(rawText: string): boolean {
+  const text = rawText.trim().replace(/\s+/g, " ");
+  if (!text) return false;
+  if (text.includes("?") || QUESTION_PREFIX.test(text)) return false;
+
+  if (/\b(unfreeze|un-freeze)\b/i.test(text)) return true;
+  if (/\b(send(?:ing)?|press(?:ing)?)\s+(?:a\s+)?zero\b/i.test(text)) return true;
+  return EXPLICIT_UNFREEZE_COMMAND.test(text);
 }
 
 export class CallSessionController {
@@ -39,21 +71,37 @@ export class CallSessionController {
   /** Timestamp of the last unfreeze, used to swallow a duplicate 0 / voice "unfreeze" in the same gesture. */
   private lastUnfreezeAt = 0;
   private speechBuffer = "";
+  private closing = false;
+  private closePromise: Promise<void> | null = null;
+  private durationTimer: ReturnType<typeof setTimeout> | null = null;
 
-  private static readonly UNFREEZE_INTENT =
-    /\b(unfreeze|un-freeze|resume|back in|go back|continue|send(?:ing)? (?:a )?zero|press(?:ing)? (?:a )?zero)\b/i;
+  private readonly source: SessionSource;
+  private readonly expectedCallSid: string | null;
+  private readonly maxTurns: number;
+  private readonly maxCallDurationMs: number;
+  private readonly maxUtteranceChars: number;
+
   private static readonly DUPLICATE_GESTURE_MS = 2500;
 
   constructor(
     private readonly ws: WebSocket,
     private readonly deps: CallEngineDeps
-  ) {}
+  ) {
+    this.source = deps.source ?? "twilio";
+    this.expectedCallSid = deps.expectedCallSid ?? null;
+    this.maxTurns = deps.maxTurns ?? (this.source === "simulator" ? 25 : 40);
+    this.maxCallDurationMs =
+      deps.maxCallDurationMs ?? (this.source === "simulator" ? 10 * 60 * 1000 : 15 * 60 * 1000);
+    this.maxUtteranceChars = deps.maxUtteranceChars ?? 800;
+  }
 
   getSession(): SessionRecord | null {
     return this.session;
   }
 
   handleRawMessage(raw: string): void {
+    if (this.closing) return;
+
     let msg: TwilioInboundMessage;
     try {
       msg = JSON.parse(raw) as TwilioInboundMessage;
@@ -73,7 +121,10 @@ export class CallSessionController {
     }
 
     this.processingQueue = this.processingQueue
-      .then(() => this.dispatchMessage(msg))
+      .then(() => {
+        if (this.closing) return;
+        return this.dispatchMessage(msg);
+      })
       .catch((err) => {
         if ((err as { name?: string })?.name === "AbortError") return;
         console.error("[engine] Error handling message:", err);
@@ -81,26 +132,70 @@ export class CallSessionController {
   }
 
   async handleClose(): Promise<void> {
-    this.abortActiveStream();
-    if (!this.session) return;
-
-    this.session.endedAt = new Date().toISOString();
-    if (!this.session.scorecard && this.session.scenarioId) {
-      this.session.scorecard = buildScorecard(
-        this.session.callSid,
-        this.session.scenarioId,
-        this.session.metrics
-      );
+    if (this.closing) {
+      return this.closePromise ?? Promise.resolve();
     }
+    this.closing = true;
+    this.clearDurationTimer();
+    this.abortActiveStream();
 
-    await this.deps.repo.saveSession(this.session);
-    this.deps.dashboard.broadcast({
-      type: "call_ended",
-      callSid: this.session.callSid,
-    });
+    this.closePromise = this.processingQueue
+      .catch(() => {
+        // Ignore queued errors during shutdown
+      })
+      .then(async () => {
+        if (!this.session) return;
+        if (!this.session.endedAt) {
+          this.session.endedAt = new Date().toISOString();
+        }
+        if (!this.session.scorecard && this.session.scenarioId) {
+          this.session.scorecard = buildScorecard(
+            this.session.callSid,
+            this.session.scenarioId,
+            this.session.metrics
+          );
+        }
+
+        await this.deps.repo.saveSession(this.session);
+        this.deps.dashboard.broadcast({
+          type: "call_ended",
+          callSid: maskCallSid(this.session.callSid),
+        });
+      });
+
+    return this.closePromise;
+  }
+
+  private clearDurationTimer(): void {
+    if (this.durationTimer) {
+      clearTimeout(this.durationTimer);
+      this.durationTimer = null;
+    }
+  }
+
+  private startDurationTimer(): void {
+    this.clearDurationTimer();
+    if (this.maxCallDurationMs <= 0) return;
+    this.durationTimer = setTimeout(() => {
+      if (this.closing) return;
+      this.processingQueue = this.processingQueue
+        .then(async () => {
+          if (this.closing) return;
+          this.sendSpokenText("Maximum session duration reached. Moving to your debrief.");
+          if (this.session && this.session.phase !== "debrief") {
+            await this.enterDebrief();
+          }
+          if (this.ws.readyState === WebSocket.OPEN) {
+            this.ws.close(1000, "Max duration reached");
+          }
+        })
+        .catch(() => {});
+    }, this.maxCallDurationMs);
+    this.durationTimer.unref?.();
   }
 
   private async dispatchMessage(msg: TwilioInboundMessage): Promise<void> {
+    if (this.closing) return;
     switch (msg.type) {
       case "setup":
         await this.handleSetup(msg);
@@ -120,14 +215,44 @@ export class CallSessionController {
   }
 
   private async handleSetup(msg: Extract<TwilioInboundMessage, { type: "setup" }>): Promise<void> {
-    const callSid = msg.callSid || `SIM-${crypto.randomUUID().slice(0, 8)}`;
+    let callSid: string;
+    if (this.source === "simulator") {
+      // Server always generates a fresh SIM-* ID and ignores client-supplied callSid
+      callSid = `SIM-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+    } else {
+      if (this.expectedCallSid && msg.callSid && msg.callSid !== this.expectedCallSid) {
+        this.closing = true;
+        if (this.ws.readyState === WebSocket.OPEN) {
+          this.ws.close(1008, "CallSid mismatch");
+        }
+        return;
+      }
+      callSid = msg.callSid || this.expectedCallSid || `CA-${crypto.randomUUID().slice(0, 12)}`;
+    }
+
+    // Prevent overwriting or appending to an already-closed session
+    const existing = await this.deps.repo.getSession(callSid);
+    if (existing && existing.endedAt !== null) {
+      this.closing = true;
+      if (this.ws.readyState === WebSocket.OPEN) {
+        this.ws.close(1008, "Session already closed");
+      }
+      return;
+    }
+
     const sessionId = msg.sessionId || `SES-${crypto.randomUUID().slice(0, 8)}`;
+    const fromNumber =
+      this.source === "simulator"
+        ? "Browser Simulator"
+        : maskPhoneNumber(msg.from || "Unknown Caller");
+    const toNumber = maskPhoneNumber(msg.to || "Freeze-Frame Negotiator");
 
     this.session = {
       callSid,
       sessionId,
-      fromNumber: msg.from || "Browser Simulator",
-      toNumber: msg.to || "Freeze-Frame Negotiator",
+      source: this.source,
+      fromNumber,
+      toNumber,
       scenarioId: null,
       phase: "onboarding",
       metrics: createInitialMetrics(),
@@ -139,10 +264,12 @@ export class CallSessionController {
       turns: [],
     };
 
+    this.startDurationTimer();
+
     await this.deps.repo.saveSession(this.session);
     this.deps.dashboard.broadcast({
       type: "call_started",
-      session: structuredClone(this.session),
+      session: toPublicSessionSummary(this.session),
     });
 
     // Optional custom parameter pre-selection (e.g. simulator or direct routing)
@@ -201,7 +328,12 @@ export class CallSessionController {
   }
 
   private async handlePrompt(voicePrompt: string): Promise<void> {
-    const text = (voicePrompt || "").trim();
+    const rawText = (voicePrompt || "").trim();
+    if (!rawText) return;
+    const text =
+      rawText.length > this.maxUtteranceChars
+        ? rawText.slice(0, this.maxUtteranceChars).trim()
+        : rawText;
     if (!text) return;
 
     const session = this.ensureSession();
@@ -242,8 +374,8 @@ export class CallSessionController {
 
     if (session.phase === "frozen_coach") {
       await this.recordTurn("caller", text);
-      // Caller can say "unfreeze", "resume", "sending zero"... by voice as well as pressing 0
-      if (CallSessionController.UNFREEZE_INTENT.test(text)) {
+      // Only explicit unfreeze commands exit freeze; questions to Coach keep the scene frozen.
+      if (isExplicitUnfreezeCommand(text)) {
         this.abortActiveStream();
         this.speechBuffer = "";
         await this.exitFreezeFrameCoach();
@@ -255,14 +387,21 @@ export class CallSessionController {
 
     // Active negotiation turn
     if (
-      CallSessionController.UNFREEZE_INTENT.test(text) &&
+      isExplicitUnfreezeCommand(text) &&
       Date.now() - this.lastUnfreezeAt < CallSessionController.DUPLICATE_GESTURE_MS
     ) {
       // Voice phrase (e.g. "sending zero to unfreeze") transcribed right after the DTMF 0
-      // already unfroze the scene: record it, but do not hand it to the opponent as a move.
-      await this.recordTurn("caller", text);
+      // already unfroze the scene: do not hand it to the opponent as a negotiation move.
+      await this.recordTurn("system", "Unfreeze voice echo suppressed");
       return;
     }
+
+    if (session.metrics.callerTurns >= this.maxTurns) {
+      this.sendSpokenText("Turn limit reached for this session. Moving to your debrief scorecard.");
+      await this.enterDebrief();
+      return;
+    }
+
     session.metrics = updateMetricsForCallerTurn(session.metrics, text);
     await this.recordTurn("caller", text);
 
@@ -278,7 +417,7 @@ export class CallSessionController {
   private handleInterruptImmediate(utteranceUntilInterrupt: string): void {
     this.abortActiveStream();
 
-    if (!this.session) return;
+    if (!this.session || this.closing) return;
     if (this.session.phase !== "negotiating") return;
 
     this.session.metrics = updateMetricsForInterrupt(this.session.metrics);
@@ -288,8 +427,7 @@ export class CallSessionController {
     void this.deps.repo.saveSession(this.session);
     this.deps.dashboard.broadcast({
       type: "interrupt",
-      callSid: this.session.callSid,
-      utteranceUntilInterrupt: this.session.lastInterruptedUtterance,
+      callSid: maskCallSid(this.session.callSid),
       metrics: structuredClone(this.session.metrics),
     });
   }
@@ -345,12 +483,15 @@ export class CallSessionController {
     this.sendSpokenText(scorecard.summaryText);
     await this.recordTurn("coach", scorecard.summaryText);
 
-    this.deps.dashboard.broadcast({
-      type: "scorecard",
-      callSid: session.callSid,
-      scorecard: structuredClone(scorecard),
-      metrics: structuredClone(session.metrics),
-    });
+    const safeScorecard = sanitizeScorecard(scorecard);
+    if (safeScorecard) {
+      this.deps.dashboard.broadcast({
+        type: "scorecard",
+        callSid: maskCallSid(session.callSid),
+        scorecard: safeScorecard,
+        metrics: structuredClone(session.metrics),
+      });
+    }
   }
 
   private async streamOpponentTurn(callerUtterance: string): Promise<void> {
@@ -363,6 +504,7 @@ export class CallSessionController {
     const interruptedContext = session.lastInterruptedUtterance;
     session.lastInterruptedUtterance = null;
 
+    let streamedText = "";
     let fullReply = "";
     try {
       fullReply = await this.deps.llm.streamReply(
@@ -377,6 +519,7 @@ export class CallSessionController {
         },
         (token) => {
           if (controller.signal.aborted || epoch !== this.streamEpoch) return;
+          streamedText += token;
           this.send({ type: "text", token, last: false });
         },
         controller.signal
@@ -386,12 +529,15 @@ export class CallSessionController {
       this.send({ type: "text", token: "", last: true });
     } catch (err) {
       if ((err as { name?: string })?.name === "AbortError") {
-        // Interrupted mid-stream: record partial interrupted turn if any text was emitted
-        if (fullReply.trim().length > 0) {
-          await this.recordTurn("opponent", fullReply.trim(), true);
+        // Interrupted mid-stream: record the partial text the caller actually heard
+        const partial = (streamedText || fullReply).trim();
+        if (partial.length > 0 && !this.closing) {
+          session.lastOpponentLine = partial;
+          await this.recordTurn("opponent", partial, true);
         }
         return;
       }
+      if (this.closing) return;
       const fallback = "Give me a concrete number I can actually take to my manager.";
       fullReply = fallback;
       this.sendSpokenText(fallback);
@@ -401,17 +547,18 @@ export class CallSessionController {
       }
     }
 
-    if (!fullReply) return;
+    const finalReply = (fullReply || streamedText).trim();
+    if (!finalReply || this.closing) return;
 
-    session.lastOpponentLine = fullReply;
+    session.lastOpponentLine = finalReply;
     const concessionUpdate = updateMetricsForOpponentTurn(
       session.metrics,
       session.scenarioId,
-      fullReply
+      finalReply
     );
     session.metrics = concessionUpdate.metrics;
 
-    await this.recordTurn("opponent", fullReply);
+    await this.recordTurn("opponent", finalReply);
   }
 
   private async streamCoachTurn(callerQuestion?: string, prefix = ""): Promise<void> {
@@ -462,7 +609,7 @@ export class CallSessionController {
       }
     }
 
-    if (fullReply) {
+    if (fullReply && !this.closing) {
       await this.recordTurn("coach", fullReply);
     }
   }
@@ -479,6 +626,7 @@ export class CallSessionController {
   /** True when `controller` is still the live stream and the scene is still frozen for the Coach. */
   private isCoachStreamLive(controller: AbortController, epoch: number): boolean {
     return (
+      !this.closing &&
       !controller.signal.aborted &&
       epoch === this.streamEpoch &&
       this.activeAbortController === controller &&
@@ -488,15 +636,34 @@ export class CallSessionController {
 
   private async setPhase(phase: CallPhase): Promise<void> {
     const session = this.ensureSession();
+    if (this.closing || session.endedAt) return;
     session.phase = phase;
     await this.deps.repo.saveSession(session);
     this.deps.dashboard.broadcast({
       type: "phase_changed",
-      callSid: session.callSid,
+      callSid: maskCallSid(session.callSid),
       phase: session.phase,
       scenarioId: session.scenarioId,
       metrics: structuredClone(session.metrics),
     });
+  }
+
+  private describeSafeActivity(speaker: SpeakerRole, phase: CallPhase, interrupted: boolean): string {
+    if (phase === "debrief") {
+      return speaker === "coach" ? "Spoken debrief delivered & scorecard saved" : "Debrief phase active";
+    }
+    if (phase === "frozen_coach") {
+      if (speaker === "coach") return "Scene frozen — Tactical Coach delivered counter-move";
+      if (speaker === "caller") return "Caller consulted Tactical Coach while frozen";
+      return "Scene frozen";
+    }
+    if (speaker === "opponent") {
+      return interrupted ? "Opponent interrupted mid-sentence" : "Opponent responded";
+    }
+    if (speaker === "caller") {
+      return phase === "onboarding" ? "Caller selected scenario" : "Caller delivered negotiation move";
+    }
+    return "Scene resumed — back in negotiation";
   }
 
   private async recordTurn(
@@ -505,6 +672,8 @@ export class CallSessionController {
     interrupted = false
   ): Promise<void> {
     const session = this.ensureSession();
+    if (this.closing || session.endedAt) return;
+
     const turn: TurnRecord = {
       id: crypto.randomUUID(),
       callSid: session.callSid,
@@ -520,10 +689,14 @@ export class CallSessionController {
     await this.deps.repo.appendTurn(turn);
 
     this.deps.dashboard.broadcast({
-      type: "turn",
-      callSid: session.callSid,
-      turn,
+      type: "activity",
+      callSid: maskCallSid(session.callSid),
+      speaker,
+      phase: session.phase,
+      summary: this.describeSafeActivity(speaker, session.phase, interrupted),
+      interrupted,
       metrics: structuredClone(session.metrics),
+      createdAt: turn.createdAt,
     });
   }
 
@@ -564,9 +737,10 @@ export class CallSessionController {
   private ensureSession(): SessionRecord {
     if (!this.session) {
       this.session = {
-        callSid: `SIM-${crypto.randomUUID().slice(0, 8)}`,
+        callSid: `SIM-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
         sessionId: `SES-${crypto.randomUUID().slice(0, 8)}`,
-        fromNumber: "Unknown Caller",
+        source: this.source,
+        fromNumber: this.source === "simulator" ? "Browser Simulator" : "Unknown Caller",
         toNumber: "Freeze-Frame Negotiator",
         scenarioId: null,
         phase: "onboarding",

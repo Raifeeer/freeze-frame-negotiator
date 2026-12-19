@@ -4,6 +4,8 @@ export type CallPhase = "onboarding" | "negotiating" | "frozen_coach" | "debrief
 
 export type SpeakerRole = "caller" | "opponent" | "coach" | "system";
 
+export type SessionSource = "twilio" | "simulator";
+
 export interface Concession {
   id: string;
   label: string;
@@ -48,6 +50,7 @@ export interface Scorecard {
 export interface SessionRecord {
   callSid: string;
   sessionId: string;
+  source?: SessionSource;
   fromNumber: string;
   toNumber: string;
   scenarioId: ScenarioId | null;
@@ -59,6 +62,20 @@ export interface SessionRecord {
   endedAt: string | null;
   scorecard: Scorecard | null;
   turns: TurnRecord[];
+}
+
+export interface PublicSessionSummary {
+  callSid: string;
+  source: SessionSource;
+  fromNumber: string;
+  toNumber: string;
+  scenarioId: ScenarioId | null;
+  phase: CallPhase;
+  metrics: NegotiationMetrics;
+  turnCount: number;
+  startedAt: string;
+  endedAt: string | null;
+  scorecard: Scorecard | null;
 }
 
 export interface ScenarioDefinition {
@@ -74,6 +91,7 @@ export interface ScenarioDefinition {
   opponentSystemPrompt: string;
   coachSystemPrompt: string;
   keywords: string[];
+  digitKeywords?: string[];
   concessionRules: Array<{
     id: string;
     label: string;
@@ -134,15 +152,15 @@ export type TwilioOutboundMessage =
       handoffData?: string;
     };
 
-// Dashboard Live WebSocket Events
+// Dashboard Live WebSocket Events (privacy-safe: no raw PII or verbatim transcripts)
 export type DashboardEvent =
   | {
       type: "snapshot";
-      activeCalls: SessionRecord[];
+      activeCalls: PublicSessionSummary[];
     }
   | {
       type: "call_started";
-      session: SessionRecord;
+      session: PublicSessionSummary;
     }
   | {
       type: "phase_changed";
@@ -152,15 +170,18 @@ export type DashboardEvent =
       metrics: NegotiationMetrics;
     }
   | {
-      type: "turn";
+      type: "activity";
       callSid: string;
-      turn: TurnRecord;
+      speaker: SpeakerRole;
+      phase: CallPhase;
+      summary: string;
+      interrupted?: boolean;
       metrics: NegotiationMetrics;
+      createdAt: string;
     }
   | {
       type: "interrupt";
       callSid: string;
-      utteranceUntilInterrupt: string;
       metrics: NegotiationMetrics;
     }
   | {

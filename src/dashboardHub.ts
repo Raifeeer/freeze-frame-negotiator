@@ -1,10 +1,10 @@
 import { WebSocket } from "ws";
-import { DashboardEvent, SessionRecord } from "./types.js";
+import { DashboardEvent, PublicSessionSummary } from "./types.js";
 
 export class DashboardHub {
   private readonly clients = new Set<WebSocket>();
 
-  addClient(ws: WebSocket, activeCalls: SessionRecord[]): void {
+  addClient(ws: WebSocket, activeCalls: PublicSessionSummary[]): void {
     this.clients.add(ws);
     ws.on("close", () => {
       this.clients.delete(ws);

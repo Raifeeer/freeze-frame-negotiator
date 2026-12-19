@@ -2,7 +2,7 @@
 
 **Hackathon:** Twilio Voice AI Hackathon (Devpost)
 **Track:** Track 1 — The Voice AI Agent
-**Status:** Draft, ready to copy and paste. The YouTube demo video still needs to be recorded and uploaded.
+**Status:** Hardened pre-submission package ready for Cristian's final review and upload.
 
 ---
 
@@ -41,18 +41,19 @@ Advice articles and scripts don't build phone reflexes. What builds them is prac
 - **Freezes the scene on `0`.** The opponent stops, the voice switches mid-call from the opponent (US English) to the **Tactical Coach** (British English), and the Coach gives you a 1–2 sentence, word-for-word counter-move based on the opponent's last objection and your live leverage. You can ask the Coach follow-ups while frozen.
 - **Unfreezes on `0`.** The opponent's voice returns and picks up where the scene paused, so you can deliver the coached line.
 - **Debriefs on `#`.** A spoken scorecard reports concessions won, estimated annual savings, a leverage score from 0 to 100, and your top tactical takeaway.
-- **Shows everything live.** The web **Control Room** mirrors the call in real time: dual-speaker transcript (caller, opponent, coach), leverage meter, annual savings, freeze and interrupt counters, concessions ledger, and past session scorecards. It also includes a ConversationRelay simulator for testing without a phone.
+- **Shows everything live (privacy-safe).** The web **Control Room** mirrors live call milestones in real time: phase banner, leverage meter, annual savings, freeze and interrupt counters, concessions ledger, and past session scorecards — with caller phone numbers masked to the last 4 digits and no raw transcripts exposed publicly. It also includes a zero-spend ConversationRelay simulator (`/sim-ws`) for testing without a phone.
 
 ## How we built it
 
 - **Twilio Programmable Voice + ConversationRelay.** An incoming call hits `POST /twiml`, which returns `<ConversationRelay>` with `dtmfDetection="true"`, `interruptible="true"`, Deepgram Nova-3 speech-to-text and ElevenLabs text-to-speech. ConversationRelay opens a WebSocket to our server and streams `setup`, `prompt`, `dtmf` and `interrupt` events; we stream text tokens back for Twilio to speak.
 - **Dual-voice switching.** The opponent uses an ElevenLabs `en-US` voice and the Coach an `en-GB` voice. Pressing `0` sends a ConversationRelay `language` message (`ttsLanguage: "en-GB"`), so the caller hears a clearly different coach without leaving the call.
 - **Node.js + TypeScript engine.** Express serves the TwiML webhook, health check and Control Room; `ws` handles the ConversationRelay socket and the dashboard socket. A per-call state machine moves through `onboarding → negotiating ⇄ frozen_coach → debrief`. Interrupts and DTMF `0`/`#` bypass the message queue and abort the active LLM stream immediately.
-- **Claude Haiku 5.5 (`claude-haiku-5-5`)** through the native Anthropic streaming API (SSE), with `thinking: { type: "disabled" }` so the first spoken token arrives fast. If Anthropic errors or returns empty text, the turn falls back automatically to **DeepSeek** (`deepseek-chat`), and then to a deterministic mock, so the caller never hears silence.
+- **Claude Haiku 5.5 (`claude-haiku-5-5`)** through the native Anthropic streaming API (SSE), with `thinking: { type: "disabled" }` and a real **7-second first-token `AbortController` timeout** (20-second total). If Anthropic errors, times out, or returns empty text, the turn falls back automatically to **DeepSeek** (`deepseek-chat`), and then to a deterministic mock, so the caller never hears silence. Turns recorded while `frozen_coach` are strictly isolated from the opponent's LLM history.
 - **Speech normalizer.** Dollar amounts such as `$3,200` or `$15k` are rewritten into natural spoken English ("three thousand two hundred dollars") before they reach TTS.
 - **Neon Postgres** stores sessions and scorecards, with an in-memory fallback if no database is configured.
 - **Live Control Room** — a static web app fed by a WebSocket (`/dashboard-ws`).
-- **Render** hosts the Dockerized server 24/7, which keeps long calls away from serverless timeouts.
+- **Security & privacy layer.** `/twiml` issues short-lived HMAC-SHA256 signed tokens for `/ws` (unauthenticated upgrades return `401`), validates `X-Twilio-Signature` on `GET` and `POST` when `TWILIO_AUTH_TOKEN` is set, separates the browser simulator onto mock-only `/sim-ws`, masks phone numbers to the last 4 digits, records no call audio, and strips verbatim transcripts from public endpoints.
+- **Render** hosts the Dockerized server for persistent WebSocket calls (note: Render Free tier may cold-start after idle periods; upgrading to Starter removes cold starts during active judging windows).
 - **Vitest** covers TwiML generation, the Anthropic streaming client and fallbacks, speech normalization, metrics, persistence, unfreeze behavior and WebSocket integration.
 
 ## Challenges we ran into
@@ -68,7 +69,7 @@ Advice articles and scripts don't build phone reflexes. What builds them is prac
 - The **Freeze-Frame** mechanic: pausing a live phone negotiation with one keypress, switching to a second voice for coaching, and resuming exactly where the scene stopped.
 - **Claude Haiku 5.5** streaming in production with measured time to first token of **~433–498 ms** for the opponent and **~469–791 ms** for the Coach.
 - A graceful provider chain (Claude Haiku 5.5 → DeepSeek → deterministic mock) that keeps the call talking even when a provider fails or returns nothing.
-- **44/44 Vitest tests passing**, Neon Postgres persistence, and a live Control Room that makes the call visible to judges.
+- **82/82 Vitest tests passing** (security, privacy, timeouts, Coach phase isolation, barge-in, unfreeze, concession parsing, persistence, and WebSocket integration), Neon Postgres persistence, and a live Control Room.
 - Open source under the **MIT** license.
 
 ## What we learned
@@ -81,7 +82,6 @@ Advice articles and scripts don't build phone reflexes. What builds them is prac
 
 ## What's next
 
-- Record and publish the final live-call demo video.
 - Add post-call written feedback in the Control Room, with the exact coached lines the caller used or missed.
 - Let users bring their own scenario (their real renewal letter, offer letter or bill) before calling.
 - Track progress across sessions so callers can see their leverage and savings improve over time.
@@ -101,7 +101,11 @@ Advice articles and scripts don't build phone reflexes. What builds them is prac
 
 ---
 
-## YouTube demo video script (2:30)
+## Demo video disclosure (Verified Live Call Replay — 2:43)
+
+> **Transparency note for YouTube & Devpost:** The 2:43 demo video is a **Verified Live Call Replay** recreating the exact verified transcript from live Twilio ConversationRelay call `CA7c30b132ec6f24c17fc898cf9a460014` (2 min 41 s, Claude Haiku 5.5 + Neon Postgres) with ElevenLabs voices alongside live Control Room captures, because the calling tool does not export raw call audio. **Judges are invited to dial `+1 (269) 241-3421` directly to experience the live voice agent firsthand.**
+
+## YouTube demo video outline (2:43)
 
 **Setup:** Phone on speaker next to a laptop showing the Live Control Room (https://freeze-frame-negotiator.onrender.com). Record screen + phone audio. Target length 2:30 (under the 3-minute limit).
 
@@ -124,6 +128,7 @@ Advice articles and scripts don't build phone reflexes. What builds them is prac
 - [x] Public GitHub repository with MIT license
 - [x] Live Control Room deployed on Render
 - [x] Dialable number: +1 (269) 241-3421
-- [ ] Final live-call test with the Coach (planned for Sunday, Dec 20, 2026, after 4:50 PM UTC-4)
-- [ ] Record, edit (<3 min) and upload the YouTube demo video
-- [ ] Paste this content into the Devpost form and submit (requires Cristian's approval)
+- [x] Live-call verification with Claude Haiku 5.5 + Freeze-Frame Coach + Neon Postgres (`CA7c30b132ec6f24c17fc898cf9a460014`)
+- [x] Security, privacy, timeout, and Coach-isolation hardening pass (**82/82** Vitest tests passing)
+- [x] Demo video produced (2:43, 1080p, Verified Live Call Replay — ready for YouTube upload with Cristian's approval)
+- [ ] Upload YouTube demo video & submit Devpost form (requires Cristian's explicit approval)

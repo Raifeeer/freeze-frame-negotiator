@@ -1,4 +1,4 @@
-# Production multi-stage image for 24/7 WebSocket hosting (Fly.io, Render, Railway, Cloud Run)
+# Production multi-stage image for WebSocket hosting (Fly.io, Render, Railway, Cloud Run)
 FROM node:22-alpine AS builder
 WORKDIR /app
 COPY package.json package-lock.json* ./
@@ -16,5 +16,5 @@ COPY --from=builder /app/dist ./dist
 COPY public ./public
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
-  CMD wget -qO- http://127.0.0.1:3000/health || exit 1
+  CMD sh -c 'wget -qO- "http://127.0.0.1:${PORT:-3000}/health" || exit 1'
 CMD ["node", "dist/index.js"]

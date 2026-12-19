@@ -20,12 +20,16 @@ export class MemorySessionRepository implements SessionRepository {
   }
 
   async saveSession(session: SessionRecord): Promise<void> {
+    const existing = this.sessions.get(session.callSid);
+    if (existing && existing.endedAt !== null) {
+      return;
+    }
     this.sessions.set(session.callSid, structuredClone(session));
   }
 
   async appendTurn(turn: TurnRecord): Promise<void> {
     const existing = this.sessions.get(turn.callSid);
-    if (!existing) return;
+    if (!existing || existing.endedAt !== null) return;
     const alreadyExists = existing.turns.some((t) => t.id === turn.id);
     if (!alreadyExists) {
       existing.turns.push(structuredClone(turn));
@@ -113,7 +117,8 @@ export class PostgresSessionRepository implements SessionRepository {
         last_opponent_line = EXCLUDED.last_opponent_line,
         last_interrupted_utterance = EXCLUDED.last_interrupted_utterance,
         ended_at = EXCLUDED.ended_at,
-        scorecard = EXCLUDED.scorecard;
+        scorecard = EXCLUDED.scorecard
+      WHERE sessions.ended_at IS NULL;
       `,
       [
         session.callSid,
@@ -136,7 +141,8 @@ export class PostgresSessionRepository implements SessionRepository {
     await this.pool.query(
       `
       INSERT INTO turns (id, call_sid, speaker, phase, text, interrupted, created_at)
-      VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz)
+      SELECT $1, $2, $3, $4, $5, $6, $7::timestamptz
+      WHERE EXISTS (SELECT 1 FROM sessions WHERE call_sid = $2 AND ended_at IS NULL)
       ON CONFLICT (id) DO NOTHING;
       `,
       [

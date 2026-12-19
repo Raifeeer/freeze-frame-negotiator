@@ -41,9 +41,9 @@ At **any moment mid-call, press `0`**: the opponent freezes, and a **Tactical Co
 5. **Press `0`** to **freeze** the scene and summon the **Freeze-Frame Coach**. Listen to the counter-move (you can ask the Coach follow-up questions while frozen).
 6. **Press `0` again** to **unfreeze** and deliver your counteroffer to the opponent.
 7. **Press `#`** for the **Spoken Debrief**: concessions won, estimated annual savings, leverage score (0–100) and top takeaway.
-8. Watch the transcript, leverage meter, savings counter and scorecard update live in the Control Room the whole time.
+8. Watch the privacy-safe live activity feed, leverage meter, savings counter and scorecard update live in the Control Room the whole time.
 
-> No phone handy? The Control Room includes a built-in **ConversationRelay Simulator** that speaks the same WebSocket protocol as Twilio (`setup`, `prompt`, `dtmf`, `interrupt`).
+> No phone handy? The Control Room includes a built-in **ConversationRelay Simulator** over `/sim-ws` that speaks the same WebSocket protocol as Twilio (`setup`, `prompt`, `dtmf`, `interrupt`) in deterministic zero-spend demo mode.
 
 ---
 
@@ -111,11 +111,15 @@ At **any moment mid-call, press `0`**: the opponent freezes, and a **Tactical Co
  └───────────────────────────────────────────────────────────────────────┘
 ```
 
-**Resilience rules**
+**Security, Privacy & Resilience**
 
-- If Anthropic errors, times out, or returns **empty text**, the turn falls through to DeepSeek, then to the mock, so the caller never hears silence.
-- Interrupts and DTMF `0` / `#` bypass the per-call message queue and abort the active stream immediately.
-- Dollar amounts are normalized into natural spoken English before they reach TTS.
+- **Authenticated Twilio WebSocket (`/ws`):** `/twiml` mints a short-lived HMAC-SHA256 token bound to the `CallSid` (`/ws?token=...`). Unauthenticated, tampered, or expired `/ws` upgrades are rejected with HTTP `401 Unauthorized` before upgrading.
+- **Twilio Signature Validation & Rate Limiting:** `GET /twiml` and `POST /twiml` validate `X-Twilio-Signature` automatically whenever `TWILIO_AUTH_TOKEN` is configured (unless explicitly disabled) and enforce per-IP rate limiting.
+- **Separated Zero-Spend Simulator (`/sim-ws`):** The browser simulator runs on a dedicated `/sim-ws` endpoint locked to the deterministic mock client (zero AI API spend), with server-generated `SIM-*` IDs, payload caps, connection limits, and turn caps.
+- **Privacy & PII Protection:** No call audio is recorded. Caller phone numbers are masked to the last 4 digits (`***-***-3421`), and public endpoints (`/api/sessions`, `/api/sessions/:callSid`, `/dashboard-ws`) expose only privacy-safe metrics, scorecards, and status milestones — never raw phone numbers or full verbatim transcripts.
+- **Real 7-Second First-Token Timeout + Fallback:** Anthropic and DeepSeek streaming calls enforce a real `AbortController` 7,000 ms first-token timeout (20,000 ms total). If Anthropic errors, times out, or returns empty text, the turn automatically falls back to DeepSeek and then to the deterministic mock.
+- **Coach Phase Isolation:** Turns recorded while `phase === "frozen_coach"` (caller questions to the Coach, Coach replies, and unfreeze utterances) are strictly filtered out of the Opponent's LLM context.
+- **Interrupt & Session Integrity:** Interrupts and DTMF `0` / `#` bypass the per-call queue and abort the active stream immediately while capturing partial spoken text. Closed sessions (`endedAt != null`) cannot be overwritten.
 
 ### Stack
 
@@ -135,7 +139,7 @@ At **any moment mid-call, press `0`**: the opponent freezes, and a **Tactical Co
 
 | Check | Result |
 | --- | --- |
-| Vitest suite | **44/44 passing** |
+| Vitest suite | **82/82 passing** |
 | Claude Haiku 5.5 — opponent, time to first token | **~433–498 ms** |
 | Claude Haiku 5.5 — Freeze-Frame Coach, time to first token | **~469–791 ms** |
 | Production `/health` | `mode: "live"`, `llmProvider: "anthropic"`, `dbBackend: "postgres"` |
@@ -157,7 +161,7 @@ npm run dev              # http://localhost:3000
 
 ```bash
 npm run build   # TypeScript compile → dist/
-npm test        # Vitest unit + WebSocket integration suite (44 tests)
+npm test        # Vitest unit + WebSocket integration suite (82 tests)
 npm start       # run the compiled server
 ```
 

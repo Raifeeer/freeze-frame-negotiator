@@ -21,17 +21,95 @@ export interface LlmClient {
   ): Promise<string>;
 }
 
-interface ChatMessage {
+export interface LlmTimeoutOptions {
+  firstTokenTimeoutMs?: number;
+  totalTimeoutMs?: number;
+}
+
+export interface ChatMessage {
   role: "system" | "user" | "assistant";
   content: string;
 }
 
-function buildMessages(req: LlmStreamRequest): ChatMessage[] {
+export const DEFAULT_FIRST_TOKEN_TIMEOUT_MS = 7000;
+export const DEFAULT_TOTAL_TIMEOUT_MS = 20000;
+
+interface TimeoutHandle {
+  signal: AbortSignal;
+  markFirstToken(): void;
+  getTimeoutReason(): "first_token" | "total" | null;
+  cleanup(): void;
+}
+
+function createTimeoutController(
+  parentSignal: AbortSignal,
+  firstTokenTimeoutMs = DEFAULT_FIRST_TOKEN_TIMEOUT_MS,
+  totalTimeoutMs = DEFAULT_TOTAL_TIMEOUT_MS
+): TimeoutHandle {
+  const controller = new AbortController();
+  let timeoutReason: "first_token" | "total" | null = null;
+  let firstTokenReceived = false;
+
+  const onParentAbort = () => {
+    controller.abort(parentSignal.reason ?? new DOMException("Stream aborted", "AbortError"));
+  };
+
+  if (parentSignal.aborted) {
+    onParentAbort();
+  } else {
+    parentSignal.addEventListener("abort", onParentAbort, { once: true });
+  }
+
+  let firstTokenTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+    if (!firstTokenReceived && !parentSignal.aborted) {
+      timeoutReason = "first_token";
+      controller.abort(new Error(`LLM first-token timeout after ${firstTokenTimeoutMs}ms`));
+    }
+  }, firstTokenTimeoutMs);
+
+  let totalTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+    if (!parentSignal.aborted) {
+      timeoutReason = "total";
+      controller.abort(new Error(`LLM total request timeout after ${totalTimeoutMs}ms`));
+    }
+  }, totalTimeoutMs);
+
+  return {
+    signal: controller.signal,
+    markFirstToken() {
+      firstTokenReceived = true;
+      if (firstTokenTimer) {
+        clearTimeout(firstTokenTimer);
+        firstTokenTimer = null;
+      }
+    },
+    getTimeoutReason() {
+      return timeoutReason;
+    },
+    cleanup() {
+      if (firstTokenTimer) {
+        clearTimeout(firstTokenTimer);
+        firstTokenTimer = null;
+      }
+      if (totalTimer) {
+        clearTimeout(totalTimer);
+        totalTimer = null;
+      }
+      parentSignal.removeEventListener("abort", onParentAbort);
+    },
+  };
+}
+
+export function buildMessages(req: LlmStreamRequest): ChatMessage[] {
   const scenario = SCENARIOS[req.scenarioId];
 
   if (req.role === "coach") {
     const recentNegotiation = req.history
-      .filter((t) => t.speaker === "caller" || t.speaker === "opponent")
+      .filter(
+        (t) =>
+          (t.speaker === "caller" || t.speaker === "opponent") &&
+          t.phase === "negotiating"
+      )
       .slice(-6)
       .map((t) => `${t.speaker === "caller" ? "Caller" : scenario.opponentName}: ${t.text}`)
       .join("\n");
@@ -67,9 +145,14 @@ function buildMessages(req: LlmStreamRequest): ChatMessage[] {
 
   const messages: ChatMessage[] = [{ role: "system", content: systemExtras.join(" ") }];
 
-  // Only include negotiation turns (hide coach whispers from opponent!)
+  // Strictly isolate Coach phase: Opponent ONLY sees turns recorded during "negotiating".
+  // Caller questions to Coach, Coach replies, and unfreeze utterances are NEVER visible to Opponent.
   const negotiationTurns = req.history
-    .filter((t) => t.speaker === "caller" || t.speaker === "opponent")
+    .filter(
+      (t) =>
+        (t.speaker === "caller" || t.speaker === "opponent") &&
+        t.phase === "negotiating"
+    )
     .slice(-12);
 
   for (const turn of negotiationTurns) {
@@ -91,12 +174,18 @@ function buildMessages(req: LlmStreamRequest): ChatMessage[] {
 
 export class DeepSeekStreamingClient implements LlmClient {
   public readonly mode = "live" as const;
+  private readonly firstTokenTimeoutMs: number;
+  private readonly totalTimeoutMs: number;
 
   constructor(
     private readonly apiKey: string,
     private readonly baseUrl: string,
-    private readonly model: string
-  ) {}
+    private readonly model: string,
+    options?: LlmTimeoutOptions
+  ) {
+    this.firstTokenTimeoutMs = options?.firstTokenTimeoutMs ?? DEFAULT_FIRST_TOKEN_TIMEOUT_MS;
+    this.totalTimeoutMs = options?.totalTimeoutMs ?? DEFAULT_TOTAL_TIMEOUT_MS;
+  }
 
   async streamReply(
     request: LlmStreamRequest,
@@ -104,46 +193,37 @@ export class DeepSeekStreamingClient implements LlmClient {
     signal: AbortSignal
   ): Promise<string> {
     const messages = buildMessages(request);
-
-    const response = await fetch(`${this.baseUrl}/v1/chat/completions`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${this.apiKey}`,
-      },
-      body: JSON.stringify({
-        model: this.model,
-        messages,
-        stream: true,
-        temperature: request.role === "coach" ? 0.5 : 0.75,
-        max_tokens: request.role === "coach" ? 95 : 140,
-      }),
-      signal,
-    });
-
-    if (!response.ok || !response.body) {
-      throw new Error(`DeepSeek API error: HTTP ${response.status}`);
-    }
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder("utf-8");
-    let buffer = "";
-    let fullText = "";
+    const timeout = createTimeoutController(signal, this.firstTokenTimeoutMs, this.totalTimeoutMs);
 
     try {
-      while (true) {
-        if (signal.aborted) {
-          throw new DOMException("Stream aborted", "AbortError");
-        }
-        const { value, done } = await reader.read();
-        if (done) break;
+      const response = await fetch(`${this.baseUrl}/v1/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${this.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: this.model,
+          messages,
+          stream: true,
+          temperature: request.role === "coach" ? 0.5 : 0.75,
+          max_tokens: request.role === "coach" ? 95 : 140,
+        }),
+        signal: timeout.signal,
+      });
 
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
+      if (!response.ok || !response.body) {
+        throw new Error(`DeepSeek API error: HTTP ${response.status}`);
+      }
 
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let buffer = "";
+      let fullText = "";
+
+      const processLines = (lines: string[]) => {
         for (const rawLine of lines) {
-          const line = rawLine.trim();
+          const line = rawLine.replace(/\r$/, "").trim();
           if (!line.startsWith("data:")) continue;
           const payload = line.slice(5).trim();
           if (!payload || payload === "[DONE]") continue;
@@ -152,6 +232,7 @@ export class DeepSeekStreamingClient implements LlmClient {
             const parsed = JSON.parse(payload);
             const delta: string | undefined = parsed?.choices?.[0]?.delta?.content;
             if (delta) {
+              timeout.markFirstToken();
               fullText += delta;
               onToken(delta);
             }
@@ -159,12 +240,51 @@ export class DeepSeekStreamingClient implements LlmClient {
             // Ignore partial JSON frames
           }
         }
-      }
-    } finally {
-      reader.releaseLock();
-    }
+      };
 
-    return fullText.trim();
+      try {
+        while (true) {
+          if (signal.aborted) {
+            throw new DOMException("Stream aborted", "AbortError");
+          }
+          const { value, done } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() ?? "";
+          processLines(lines);
+        }
+        // Flush any remaining UTF-8 bytes and trailing SSE line
+        buffer += decoder.decode();
+        if (buffer.trim()) {
+          processLines(buffer.split("\n"));
+        }
+      } finally {
+        try {
+          await reader.cancel();
+        } catch {
+          // ignore
+        }
+        reader.releaseLock();
+      }
+
+      return fullText.trim();
+    } catch (err) {
+      if (signal.aborted) {
+        throw new DOMException("Stream aborted", "AbortError");
+      }
+      const reason = timeout.getTimeoutReason();
+      if (reason === "first_token") {
+        throw new Error(`DeepSeek first-token timeout after ${this.firstTokenTimeoutMs}ms`);
+      }
+      if (reason === "total") {
+        throw new Error(`DeepSeek total request timeout after ${this.totalTimeoutMs}ms`);
+      }
+      throw err;
+    } finally {
+      timeout.cleanup();
+    }
   }
 }
 
@@ -372,12 +492,18 @@ export class AnthropicSseParser {
 
 export class AnthropicStreamingClient implements LlmClient {
   public readonly mode = "live" as const;
+  private readonly firstTokenTimeoutMs: number;
+  private readonly totalTimeoutMs: number;
 
   constructor(
     private readonly apiKey: string,
     private readonly baseUrl: string,
-    private readonly model: string
-  ) {}
+    private readonly model: string,
+    options?: LlmTimeoutOptions
+  ) {
+    this.firstTokenTimeoutMs = options?.firstTokenTimeoutMs ?? DEFAULT_FIRST_TOKEN_TIMEOUT_MS;
+    this.totalTimeoutMs = options?.totalTimeoutMs ?? DEFAULT_TOTAL_TIMEOUT_MS;
+  }
 
   async streamReply(
     request: LlmStreamRequest,
@@ -385,66 +511,84 @@ export class AnthropicStreamingClient implements LlmClient {
     signal: AbortSignal
   ): Promise<string> {
     const { system, messages } = toAnthropicConversation(buildMessages(request));
-
-    const response = await fetch(this.baseUrl + "/v1/messages", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-api-key": this.apiKey,
-        "anthropic-version": "2023-06-01",
-      },
-      body: JSON.stringify({
-        model: this.model,
-        max_tokens: 220,
-        system,
-        messages,
-        stream: true,
-        // Claude Haiku 5.5 thinks adaptively by default; on the Coach prompt it can spend the
-        // whole 220-token budget thinking (stop_reason max_tokens) and emit no text at all.
-        // Voice replies must start speaking fast, so thinking is disabled.
-        thinking: { type: "disabled" },
-      }),
-      signal,
-    });
-
-    if (!response.ok || !response.body) {
-      const detail = (await response.text().catch(() => "")).slice(0, 200).replace(/\s+/g, " ").trim();
-      throw new Error("Anthropic API error: HTTP " + response.status + (detail ? " - " + detail : ""));
-    }
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder("utf-8");
-    const parser = new AnthropicSseParser();
-    let fullText = "";
-
-    const emit = (deltas: string[]) => {
-      for (const delta of deltas) {
-        fullText += delta;
-        onToken(delta);
-      }
-    };
+    const timeout = createTimeoutController(signal, this.firstTokenTimeoutMs, this.totalTimeoutMs);
 
     try {
-      while (!parser.stopped) {
-        if (signal.aborted) {
-          throw new DOMException("Stream aborted", "AbortError");
-        }
-        const { value, done } = await reader.read();
-        if (done) break;
-        emit(parser.push(decoder.decode(value, { stream: true })));
-      }
-      emit(parser.push(decoder.decode()));
-      emit(parser.flush());
-    } finally {
-      try {
-        await reader.cancel();
-      } catch {
-        // ignore
-      }
-      reader.releaseLock();
-    }
+      const response = await fetch(this.baseUrl + "/v1/messages", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-api-key": this.apiKey,
+          "anthropic-version": "2023-06-01",
+        },
+        body: JSON.stringify({
+          model: this.model,
+          max_tokens: 220,
+          system,
+          messages,
+          stream: true,
+          // Claude Haiku 5.5 thinks adaptively by default; on the Coach prompt it can spend the
+          // whole 220-token budget thinking (stop_reason max_tokens) and emit no text at all.
+          // Voice replies must start speaking fast, so thinking is disabled.
+          thinking: { type: "disabled" },
+        }),
+        signal: timeout.signal,
+      });
 
-    return fullText.trim();
+      if (!response.ok || !response.body) {
+        const detail = (await response.text().catch(() => "")).slice(0, 200).replace(/\s+/g, " ").trim();
+        throw new Error("Anthropic API error: HTTP " + response.status + (detail ? " - " + detail : ""));
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      const parser = new AnthropicSseParser();
+      let fullText = "";
+
+      const emit = (deltas: string[]) => {
+        for (const delta of deltas) {
+          timeout.markFirstToken();
+          fullText += delta;
+          onToken(delta);
+        }
+      };
+
+      try {
+        while (!parser.stopped) {
+          if (signal.aborted) {
+            throw new DOMException("Stream aborted", "AbortError");
+          }
+          const { value, done } = await reader.read();
+          if (done) break;
+          emit(parser.push(decoder.decode(value, { stream: true })));
+        }
+        emit(parser.push(decoder.decode()));
+        emit(parser.flush());
+      } finally {
+        try {
+          await reader.cancel();
+        } catch {
+          // ignore
+        }
+        reader.releaseLock();
+      }
+
+      return fullText.trim();
+    } catch (err) {
+      if (signal.aborted) {
+        throw new DOMException("Stream aborted", "AbortError");
+      }
+      const reason = timeout.getTimeoutReason();
+      if (reason === "first_token") {
+        throw new Error(`Anthropic first-token timeout after ${this.firstTokenTimeoutMs}ms`);
+      }
+      if (reason === "total") {
+        throw new Error(`Anthropic total request timeout after ${this.totalTimeoutMs}ms`);
+      }
+      throw err;
+    } finally {
+      timeout.cleanup();
+    }
   }
 }
 
@@ -453,16 +597,15 @@ function isAbortError(err: unknown, signal: AbortSignal): boolean {
 }
 
 /**
- * Tries each live provider in order (Anthropic -> DeepSeek -> mock). If a provider
- * fails before emitting any token, the next one answers. If it fails mid-stream,
- * the partial reply is kept (no duplicated speech). Aborts (interrupt / DTMF 0)
- * always propagate untouched.
+ * Tries LLM providers in priority order (e.g. Anthropic -> DeepSeek -> Mock).
+ * Caller barge-in aborts propagate immediately without falling back; provider
+ * errors or timeouts automatically fall through to the next provider.
  */
 export class FallbackLlmClient implements LlmClient {
   public readonly mode: "live" | "mock";
 
   constructor(private readonly chain: LlmClient[]) {
-    this.mode = chain[0]?.mode ?? "mock";
+    this.mode = chain.some((c) => c.mode === "live") ? "live" : "mock";
   }
 
   async streamReply(
@@ -487,8 +630,6 @@ export class FallbackLlmClient implements LlmClient {
           throw new DOMException("Stream aborted", "AbortError");
         }
         if (reply.trim().length === 0 && emitted.trim().length === 0) {
-          // A provider that "succeeds" with silence (e.g. Claude Haiku 5.5 burning
-          // max_tokens on thinking) must never leave the caller hearing nothing.
           throw new Error("empty reply (no spoken text)");
         }
         return reply.trim().length > 0 ? reply : emitted.trim();
@@ -513,15 +654,30 @@ export function createLlmClient(config: AppConfig, options?: { mockDelayMs?: num
   const mock = new MockNegotiationClient(options?.mockDelayMs ?? 4);
   if (provider === "mock") return mock;
 
+  const timeoutOptions: LlmTimeoutOptions = {
+    firstTokenTimeoutMs: config.llmFirstTokenTimeoutMs,
+    totalTimeoutMs: config.llmTotalTimeoutMs,
+  };
+
   const chain: LlmClient[] = [];
   if (provider === "anthropic" && config.anthropicApiKey) {
     chain.push(
-      new AnthropicStreamingClient(config.anthropicApiKey, config.anthropicBaseUrl, config.anthropicModel)
+      new AnthropicStreamingClient(
+        config.anthropicApiKey,
+        config.anthropicBaseUrl,
+        config.anthropicModel,
+        timeoutOptions
+      )
     );
   }
   if (config.deepseekApiKey) {
     chain.push(
-      new DeepSeekStreamingClient(config.deepseekApiKey, config.deepseekBaseUrl, config.deepseekModel)
+      new DeepSeekStreamingClient(
+        config.deepseekApiKey,
+        config.deepseekBaseUrl,
+        config.deepseekModel,
+        timeoutOptions
+      )
     );
   }
   chain.push(mock);

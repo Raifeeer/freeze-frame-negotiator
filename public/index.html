@@ -146,7 +146,7 @@
         <div class="card transcript-card">
           <div class="card-header">
             <div class="card-title-group">
-              <h2>Live Dual-Speaker Transcript</h2>
+              <h2>Live Call Activity Feed</h2>
               <div class="speaker-legend" aria-hidden="true">
                 <span class="legend-item legend-caller"><i></i>Caller</span>
                 <span class="legend-item legend-opponent"><i></i>Opponent</span>
@@ -157,7 +157,7 @@
           </div>
           <div id="transcriptFeed" class="transcript-feed">
             <div class="empty-state">
-              Transcript streams here in real time from both phone calls and the browser simulator.
+              Privacy-safe live call milestones stream here in real time (caller phone numbers are masked to last 4 digits; full spoken transcripts are never exposed publicly).
             </div>
           </div>
         </div>
@@ -171,8 +171,9 @@
             <span id="simStatus" class="pill pill-muted">Disconnected</span>
           </div>
           <p class="sim-desc">
-            Direct <code>/ws</code> test deck using the real Twilio ConversationRelay protocol
-            (<code>setup</code>, <code>dtmf</code>, <code>prompt</code>, <code>interrupt</code>).
+            <span class="pill pill-muted" style="display:inline-block;margin-bottom:6px;">Browser Simulator (Deterministic Demo Mode — dial +1 (269) 241-3421 for live Claude Haiku 5.5 voice)</span><br />
+            Dedicated <code>/sim-ws</code> test deck using the Twilio ConversationRelay protocol
+            (<code>setup</code>, <code>dtmf</code>, <code>prompt</code>, <code>interrupt</code>) in zero-spend deterministic mode.
           </p>
 
           <div class="sim-controls-row">

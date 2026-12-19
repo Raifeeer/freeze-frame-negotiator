@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import { loadConfig } from "../src/config.js";
 import { LlmClient, LlmStreamRequest } from "../src/llm.js";
+import crypto from "node:crypto";
+import { createWsToken, maskCallSid } from "../src/security.js";
 import { createAppServer, ServerInstance } from "../src/server.js";
 
 function waitForOpen(ws: WebSocket): Promise<void> {
@@ -75,11 +77,19 @@ describe("Freeze-Frame Negotiator HTTP + ConversationRelay WebSocket integration
     expect(dashRes.status).toBe(200);
     expect(await dashRes.text()).toContain("Freeze-Frame Negotiator");
 
-    const getTwiml = await fetch(`${base}/twiml`);
+    // Unsigned GET /twiml should also be rejected with 403 when TWILIO_VALIDATE_SIGNATURE=true
+    const unsignedGet = await fetch(`${base}/twiml`);
+    expect(unsignedGet.status).toBe(403);
+
+    // Signed GET /twiml succeeds and includes a signed /ws?token=... URL
+    const getUrl = `${base}/twiml`;
+    const validGetSig = crypto.createHmac("sha1", "secret-token-xyz").update(getUrl, "utf8").digest("base64");
+    const getTwiml = await fetch(getUrl, { headers: { "x-twilio-signature": validGetSig } });
     expect(getTwiml.status).toBe(200);
     const twimlXml = await getTwiml.text();
     expect(twimlXml).toContain("<ConversationRelay");
     expect(twimlXml).toContain('dtmfDetection="true"');
+    expect(twimlXml).toContain("/ws?token=");
 
     // Unsigned POST /twiml should be rejected with 403 when TWILIO_VALIDATE_SIGNATURE=true
     const badPost = await fetch(`${base}/twiml`, {
@@ -101,7 +111,8 @@ describe("Freeze-Frame Negotiator HTTP + ConversationRelay WebSocket integration
     dashWs.on("message", (d) => dashEvents.push(JSON.parse(d.toString("utf8"))));
     await waitForOpen(dashWs);
 
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    const token = createWsToken(instance.wsAuthSecret, "CA-FLOW-001");
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${encodeURIComponent(token)}`);
     await waitForOpen(ws);
 
     // 1. Setup
@@ -174,7 +185,8 @@ describe("Freeze-Frame Negotiator HTTP + ConversationRelay WebSocket integration
 
     // Verify dashboard received live events including frozen_coach & scorecard
     expect(dashEvents.some((e) => e.type === "phase_changed" && e.phase === "frozen_coach")).toBe(true);
-    expect(dashEvents.some((e) => e.type === "scorecard" && e.callSid === "CA-FLOW-001")).toBe(true);
+    expect(dashEvents.some((e) => e.type === "scorecard" && e.callSid === maskCallSid("CA-FLOW-001"))).toBe(true);
+    expect(JSON.stringify(dashEvents)).not.toContain("8095550101");
 
     ws.close();
     dashWs.close();
@@ -224,7 +236,8 @@ describe("Freeze-Frame Negotiator HTTP + ConversationRelay WebSocket integration
     instance = await createAppServer({ config, llm: slowAbortableLlm });
     const { port } = await instance.listen(0);
 
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    const token = createWsToken(instance.wsAuthSecret, "CA-INT-002");
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${encodeURIComponent(token)}`);
     await waitForOpen(ws);
 
     ws.send(JSON.stringify({ type: "setup", callSid: "CA-INT-002" }));
