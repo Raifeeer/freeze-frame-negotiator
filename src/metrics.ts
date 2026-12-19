@@ -1,6 +1,7 @@
 import { SCENARIOS } from "./scenarios.js";
 import { Concession, NegotiationMetrics, ScenarioId, Scorecard } from "./types.js";
 import { numberToWords } from "./speech.js";
+import { hasAffirmativeMatch } from "./concessionContext.js";
 
 export function createInitialMetrics(): NegotiationMetrics {
   return {
@@ -121,7 +122,7 @@ export function updateMetricsForOpponentTurn(
   const newlyCaptured: Concession[] = [];
 
   for (const rule of scenario.concessionRules) {
-    if (!existingIds.has(rule.id) && rule.opponentPattern.test(opponentText)) {
+    if (!existingIds.has(rule.id) && hasAffirmativeMatch(rule.opponentPattern, opponentText, rule.id)) {
       newlyCaptured.push({
         id: rule.id,
         label: rule.label,

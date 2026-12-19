@@ -32,7 +32,8 @@ export const SCENARIOS: Record<ScenarioId, ScenarioDefinition> = {
         id: "rent_fee_waiver",
         label: "Waived $200 lease renewal/admin fee",
         annualUsdValue: 200,
-        opponentPattern: /(waive|drop|remove).{0,25}(fee|admin|renewal fee)|no renewal fee/i,
+        opponentPattern:
+          /(?:waiv\w*|drop\w*|remov\w*).{0,25}(?:fee|admin)|(?:renewal |admin |administrative )?fees?\b.{0,20}\b(?:waived|dropped|removed|gone)|no renewal fee|(?:won'?t|will not|don'?t) charge.{0,20}fee/i,
       },
       {
         id: "rent_partial_cut",
@@ -140,7 +141,8 @@ export const SCENARIOS: Record<ScenarioId, ScenarioDefinition> = {
         id: "cancel_etf_waived",
         label: "Waived $180 early termination fee",
         annualUsdValue: 180,
-        opponentPattern: /(waive|drop|remove|zero).{0,30}(termination|cancellation|180|early).{0,20}fee|no early termination/i,
+        opponentPattern:
+          /(?:waiv\w*|drop\w*|remov\w*|zero).{0,30}(?:termination|cancellation|180|early).{0,20}(?:fee|charge)|(?:termination|cancellation|early|etf)(?:\s+fee)?\b.{0,20}\b(?:waived|dropped|removed)|\betf\b.{0,15}\bwaived|no early termination/i,
       },
       {
         id: "cancel_completed",
