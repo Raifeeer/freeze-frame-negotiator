@@ -34,7 +34,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     deepseekModel: env.DEEPSEEK_MODEL || "deepseek-chat",
     anthropicApiKey: env.ANTHROPIC_API_KEY?.trim() || null,
     anthropicBaseUrl: (env.ANTHROPIC_BASE_URL || "https://api.anthropic.com").replace(/\/+$/, ""),
-    anthropicModel: env.ANTHROPIC_MODEL?.trim() || "claude-haiku-4-5-20251001",
+    anthropicModel: env.ANTHROPIC_MODEL?.trim() || "claude-haiku-5-5",
     llmMode,
     opponentVoice: env.OPPONENT_VOICE || "UgBBYS2sOqTuMpoF3BR0",
     coachVoice: env.COACH_VOICE || "onwK4e9ZLuTAKqWW03F9",

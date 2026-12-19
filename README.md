@@ -95,7 +95,7 @@ npm test        # Full Vitest unit + WebSocket integration suite
 | `PUBLIC_HOST` | *(request host)* | Public hostname used in `wss://<host>/ws` TwiML |
 | `ANTHROPIC_API_KEY` | *(empty)* | Anthropic API key; enables native streaming **Claude Haiku** (primary, lowest-latency provider) |
 | `ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | Anthropic API base URL |
-| `ANTHROPIC_MODEL` | `claude-haiku-4-5-20251001` | Anthropic model identifier |
+| `ANTHROPIC_MODEL` | `claude-haiku-5-5` | Anthropic model identifier |
 | `DEEPSEEK_API_KEY` | *(empty)* | DeepSeek API key for live streaming LLM replies (alternative; automatic fallback if Anthropic errors) |
 | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | OpenAI-compatible chat completions base URL |
 | `DEEPSEEK_MODEL` | `deepseek-chat` | Model identifier |

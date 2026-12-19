@@ -19,7 +19,7 @@ describe("LLM provider priority", () => {
     const cfg = loadConfig({ ANTHROPIC_API_KEY: "a", DEEPSEEK_API_KEY: "d" });
     expect(resolveEffectiveLlmProvider(cfg)).toBe("anthropic");
     expect(resolveEffectiveLlmMode(cfg)).toBe("live");
-    expect(cfg.anthropicModel).toBe("claude-haiku-4-5-20251001");
+    expect(cfg.anthropicModel).toBe("claude-haiku-5-5");
     expect(cfg.anthropicBaseUrl).toBe("https://api.anthropic.com");
   });
 
@@ -91,7 +91,7 @@ describe("Anthropic SSE parser", () => {
     const bytes = enc.encode(stream);
     const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
       const body = JSON.parse(String(init.body));
-      expect(body.model).toBe("claude-haiku-4-5-20251001");
+      expect(body.model).toBe("claude-haiku-5-5");
       expect(body.stream).toBe(true);
       expect(body.system).toContain("Marcus Vance");
       expect(body.messages[0].role).toBe("user");
@@ -106,7 +106,7 @@ describe("Anthropic SSE parser", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const client = new AnthropicStreamingClient("k", "https://api.anthropic.com", "claude-haiku-4-5-20251001");
+    const client = new AnthropicStreamingClient("k", "https://api.anthropic.com", "claude-haiku-5-5");
     const tokens: string[] = [];
     const reply = await client.streamReply(req(), (t) => tokens.push(t), new AbortController().signal);
     expect(fetchMock.mock.calls[0][0]).toBe("https://api.anthropic.com/v1/messages");
@@ -244,3 +244,23 @@ function req(): LlmStreamRequest {
     } as unknown as LlmStreamRequest["metrics"],
   };
 }
+
+describe("Claude Haiku 5.5 streaming compatibility", () => {
+  it("defaults to claude-haiku-5-5", () => {
+    expect(loadConfig({}).anthropicModel).toBe("claude-haiku-5-5");
+  });
+
+  it("ignores thinking_delta / signature_delta and only speaks text_delta", () => {
+    const p = new AnthropicSseParser();
+    const s =
+      'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}\n\n' +
+      'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Let me plan"}}\n\n' +
+      'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"abc"}}\n\n' +
+      'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n' +
+      'event: content_block_start\ndata: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}\n\n' +
+      'event: content_block_delta\ndata: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Rent stays."}}\n\n' +
+      'event: message_stop\ndata: {"type":"message_stop"}\n\n';
+    expect(p.push(s)).toEqual(["Rent stays."]);
+    expect(p.stopped).toBe(true);
+  });
+});
